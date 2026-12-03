@@ -45,7 +45,9 @@ Empty boards are intentional until cron + credentials succeed — no fake demo h
 | `FRED_API_KEY` | Yes | FRED API key |
 | `CRON_SECRET` | Yes | Bearer secret for cron + alerts preview |
 | `GOLD_API_KEY` | No | Optional metals fallback |
-| `NEXT_PUBLIC_SITE_URL` | No | Used in alert draft links |
+| `X_POSTING_ENABLED` | No | `true` lets the cron post fresh alerts to X. Off by default |
+| `X_API_KEY` / `X_API_SECRET` | No | X app consumer key and secret (OAuth 1.0a) |
+| `X_ACCESS_TOKEN` / `X_ACCESS_TOKEN_SECRET` | No | X user access token and secret for the posting account |
 
 ## API
 
@@ -53,8 +55,8 @@ Empty boards are intentional until cron + credentials succeed — no fake demo h
 |-------|------|---------|
 | `GET /api/metrics/[type]` | Public | Time series / `?latest=true` |
 | `GET /api/cron/update-metrics` | `Bearer CRON_SECRET` | Full war-room ingest |
-| `GET /api/alerts/preview` | `Bearer CRON_SECRET` | Flux drafts (stub) |
-| `GET /api/alerts/rss` | Public | Valid empty RSS skeleton |
+| `GET /api/alerts/preview` | `Bearer CRON_SECRET` | Latest moves and their X text (never posts) |
+| `GET /api/alerts/rss` | Public | RSS of big moves (Buffett band flips, day/week moves per receipt) |
 
 ### Metric types
 
