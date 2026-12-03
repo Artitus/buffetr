@@ -21,7 +21,17 @@ import {
   type OverlayEntry,
   type OverlaySpan,
 } from "@/lib/overlay";
-import type { ReceiptSlug } from "@/lib/verdict";
+import { receiptBySlug, stickerNumber, type ReceiptSlug } from "@/lib/verdict";
+
+interface EdgeTag {
+  slug: ReceiptSlug;
+  color: string;
+  value: string;
+  y: number;
+}
+
+/** Row height for right-edge tags; they stack instead of overlapping. */
+const TAG_GAP = 16;
 
 interface Tip {
   day: string;
@@ -53,6 +63,8 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
   const tipDayRef = useRef<string | null>(null);
   const tipPointRef = useRef<{ x: number; y: number } | null>(null);
   const [tip, setTip] = useState<Tip | null>(null);
+  const [tags, setTags] = useState<EdgeTag[]>([]);
+  const placeTagsRef = useRef<() => void>(() => {});
   const stackKey = lines.map((line) => line.slug).join(",");
   const dataKey = lines
     .map((line) => {
@@ -114,6 +126,14 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
     }
 
     chartRef.current = chart;
+    let frame = 0;
+    placeTagsRef.current = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const plotHeight = el.clientHeight - chart.timeScale().height();
+        setTags(edgeTags(linesRef.current, seriesRef.current, plotHeight));
+      });
+    };
     const hideTip = () => {
       tipDayRef.current = null;
       tipPointRef.current = null;
@@ -138,7 +158,10 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
       tipPointRef.current = point;
       setTip(next);
     };
-    const onRange = () => hideTip();
+    const onRange = () => {
+      hideTip();
+      placeTagsRef.current();
+    };
     chart.subscribeCrosshairMove(onCrosshair);
     chart.timeScale().subscribeVisibleTimeRangeChange(onRange);
     const observer = new ResizeObserver(() => {
@@ -146,10 +169,13 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
         width: el.clientWidth,
         height: el.clientHeight,
       });
+      placeTagsRef.current();
     });
     observer.observe(el);
 
     return () => {
+      cancelAnimationFrame(frame);
+      placeTagsRef.current = () => {};
       observer.disconnect();
       chart.unsubscribeCrosshairMove(onCrosshair);
       chart.timeScale().unsubscribeVisibleTimeRangeChange(onRange);
@@ -224,6 +250,7 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
     } catch (error) {
       console.error(error);
     }
+    placeTagsRef.current();
   }, [dataKey, lines, span, spanKey, stackKey]);
 
   useLayoutEffect(() => {
@@ -264,6 +291,19 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
         role="img"
         aria-label={label ? `Overlaid ${label}` : "Overlay"}
       />
+      <ul aria-hidden className="pointer-events-none absolute inset-y-0 right-1 z-[5] sm:right-2">
+        {tags.map((tag) => (
+          <li
+            key={tag.slug}
+            style={{ top: tag.y, background: tag.color }}
+            className={`absolute right-0 -translate-y-1/2 whitespace-nowrap rounded-sm px-1 font-mono text-[10px] font-semibold leading-[14px] tabular-nums text-[#070b10] ${
+              tag.slug === focus || tag.slug === "buffett" ? "opacity-100" : "opacity-60"
+            }`}
+          >
+            {tag.value}
+          </li>
+        ))}
+      </ul>
       {tip && typeof document !== "undefined"
         ? createPortal(
             <div
@@ -321,6 +361,36 @@ function buildTip(lines: OverlayEntry[], day: string, anchorX: number, anchorY: 
   return { day, label: stickerDate(day), left, top, rows };
 }
 
+/** Last real print per line, pinned at the right edge where its line ends. */
+function edgeTags(lines: OverlayEntry[], drawn: DrawnLine[], height: number): EdgeTag[] {
+  const tags: EdgeTag[] = [];
+  lines.forEach((line, index) => {
+    const series = drawn[index];
+    const last = line.points.at(-1);
+    const real = line.actual.at(-1);
+    if (!series || series.slug !== line.slug || !last || !real) return;
+    const y = (series.solid ?? series.held)?.priceToCoordinate(last.value);
+    if (y == null || !Number.isFinite(y)) return;
+    tags.push({
+      slug: line.slug,
+      color: line.color,
+      value: stickerNumber(receiptBySlug(line.slug).metric, real.value),
+      y,
+    });
+  });
+  tags.sort((a, b) => a.y - b.y);
+  const half = TAG_GAP / 2;
+  for (let i = 0; i < tags.length; i++) {
+    const floor = i === 0 ? half : tags[i - 1].y + TAG_GAP;
+    tags[i].y = Math.max(tags[i].y, floor);
+  }
+  for (let i = tags.length - 1; i >= 0; i--) {
+    const ceiling = i === tags.length - 1 ? height - half : tags[i + 1].y - TAG_GAP;
+    tags[i].y = Math.min(tags[i].y, ceiling);
+  }
+  return tags;
+}
+
 function lineWidth(line: OverlayEntry, focus: ReceiptSlug): LineWidth {
   if (line.slug === focus) return 3;
   if (line.slug === "buffett") return 2;
@@ -330,12 +400,14 @@ function lineWidth(line: OverlayEntry, focus: ReceiptSlug): LineWidth {
 function lineColor(line: OverlayEntry, focus: ReceiptSlug): string {
   if (line.slug === focus) return withAlpha(line.color, 1);
   if (line.slug === "buffett") return withAlpha(line.color, 0.85);
+  if (line.slug === "fear") return withAlpha(line.color, 0.35);
   return withAlpha(line.color, 0.55);
 }
 
 function heldColor(line: OverlayEntry, focus: ReceiptSlug): string {
   if (line.slug === focus) return withAlpha(line.color, 0.7);
   if (line.slug === "buffett") return withAlpha(line.color, 0.5);
+  if (line.slug === "fear") return withAlpha(line.color, 0.2);
   return withAlpha(line.color, 0.35);
 }
 

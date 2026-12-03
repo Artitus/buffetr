@@ -11,6 +11,7 @@ export const METRIC_NOTES: Record<ReceiptSlug, string> = {
   gold: "An ounce of gold in dollars. On the board because it's the old exit when stocks look cooked.",
   fear: "Crypto mood, 0 to 100. On the board because the room's scream is its own number.",
   yield:
-    "Ten-year yield minus the two-year. On the board because the bond market flinches first.",
-  rates: "The 30-year mortgage. On the board because this is what a house costs to borrow.",
+    "The yield curve: 10-year Treasury minus the 2-year. Below zero means inverted, the bond market's recession flinch.",
+  rates:
+    "30-year fixed mortgage rate. On the board because this is what a house costs to borrow.",
 };

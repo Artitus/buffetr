@@ -43,6 +43,8 @@ export interface OverlaySpan {
 }
 
 const MIN_PAIRS = 3;
+/** Fear prints daily; the drawn line is its trailing mean so the overlay reads. */
+const FEAR_SMOOTH_DAYS = 30;
 /** Quarterly debt still lines up with an annual Buffett print inside this window. */
 const MAX_GAP_DAYS = 120;
 
@@ -118,7 +120,7 @@ function valueOn(points: SeriesPoint[], day: string, heldUntil: string | null): 
 /**
  * Sticker rows for one chart day. Values are the series' own units.
  * A series is included only while its line (real or held) covers that day.
- * Order follows the receipt strip: Buffett, BTC, Houses, Debt, Gold, Fear, Yield, Rates.
+ * Order follows the receipt strip: Buffett, BTC, Houses, Debt, Gold, Fear, 10Y-2Y, Mortgage.
  */
 export function hoverReadings(lines: OverlayEntry[], day: string): HoverReading[] {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
@@ -271,6 +273,24 @@ function lineOnRange(points: SeriesPoint[], range: RangeWord): SeriesPoint[] {
   return line;
 }
 
+/** Mean of the prints in the `days` calendar days ending on each point. */
+export function trailingMean(points: SeriesPoint[], days: number): SeriesPoint[] {
+  const out: SeriesPoint[] = [];
+  const windowMs = days * 86_400_000;
+  let start = 0;
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    sum += points[i].value;
+    const end = Date.parse(points[i].date.slice(0, 10));
+    while (start < i && end - Date.parse(points[start].date.slice(0, 10)) >= windowMs) {
+      sum -= points[start].value;
+      start++;
+    }
+    out.push({ date: points[i].date, value: sum / (i - start + 1) });
+  }
+  return out;
+}
+
 /** Flat segment from the last drawn point to `today`, on the 0–100 scale. */
 function heldTail(normalized: SeriesPoint[], today: string): SeriesPoint[] {
   const last = normalized.at(-1);
@@ -330,7 +350,9 @@ export function buildOverlay(
         : reference.length >= MIN_PAIRS
           ? correlationWithReference(reference, row.real)
           : null;
-    const points = percentOfRange(row.line);
+    const points = percentOfRange(
+      slug === "fear" ? trailingMean(row.line, FEAR_SMOOTH_DAYS) : row.line
+    );
     const entry: OverlayEntry = {
       slug,
       name: row.receipt.name,

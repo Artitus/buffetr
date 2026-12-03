@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { pickSaying } from "@/lib/sayings";
 import type { VerdictWord } from "@/lib/verdict";
 
@@ -28,9 +28,11 @@ function serverFalse() {
 export function SayingLine({
   band,
   ready,
+  onLine,
 }: {
   band: VerdictWord | null;
   ready: boolean;
+  onLine?: (line: string) => void;
 }) {
   const isClient = useSyncExternalStore(subscribe, clientTrue, serverFalse);
   const [nonce, setNonce] = useState(0);
@@ -50,6 +52,10 @@ export function SayingLine({
   }
 
   const line = picked.key === key ? picked.line : "";
+
+  useEffect(() => {
+    onLine?.(line);
+  }, [line, onLine]);
 
   if (line.length === 0) {
     return <div aria-hidden className={SLOT} />;
