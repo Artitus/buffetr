@@ -63,9 +63,11 @@ async function fetchSeries(
 export function Board({
   initialSeries,
   initialSlug,
+  footer,
 }: {
   initialSeries: SeriesMap;
   initialSlug: ReceiptSlug;
+  footer?: React.ReactNode;
 }) {
   const cached = useSyncExternalStore(
     subscribeBoardCache,
@@ -224,6 +226,7 @@ export function Board({
             className="text-5xl font-bold leading-none tracking-tight sm:text-7xl lg:text-8xl"
             style={{ color: verdict?.color ?? "#d5dde8" }}
           >
+            <span className="sr-only">Buffett Indicator today: </span>
             {verdict?.word ?? "—"}
           </h1>
           <p className="font-mono text-3xl font-medium tabular-nums tracking-tight sm:text-5xl">
@@ -360,9 +363,7 @@ export function Board({
         })}
       </section>
 
-      <footer className="shrink-0 border-t border-[var(--wr-border)] px-4 py-1.5 text-center font-mono text-[10px] text-[var(--wr-dim)]">
-        FRED · CoinGecko · Alternative.me · metals.live
-      </footer>
+      {footer}
     </main>
   );
 }
