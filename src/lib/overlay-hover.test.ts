@@ -15,6 +15,7 @@ import {
   matchPresetRange,
   presetSpan,
   resolveMarkerLayout,
+  resolvePeakCallouts,
   selectionDelta,
   stickerDate,
   trailingMean,
@@ -449,4 +450,42 @@ test("Buffett death event marker uses 2026-12-01 and flips label cleanly inside 
   const atEdge = resolveMarkerLayout(390, 390, 92);
   assert.ok(atEdge);
   assert.equal(atEdge.lineX, 389);
+});
+
+test("resolvePeakCallouts places Dot-com and 2021 labels cleanly without collisions", () => {
+  const desktop = resolvePeakCallouts(
+    [
+      { id: "dotcom", text: "Dot-com 163%", x: 640, y: 220, labelWidth: 90 },
+      { id: "peak2021", text: "2021 219%", x: 1120, y: 110, labelWidth: 74 },
+    ],
+    1240,
+    460,
+    false
+  );
+  assert.equal(desktop.length, 2);
+  assert.equal(desktop[0].id, "dotcom");
+  assert.equal(desktop[1].id, "peak2021");
+  // Stays clear of right-edge tag gutter
+  assert.ok(desktop[1].labelLeft + desktop[1].width <= 1240 - 52);
+
+  // Drops a callout that lands inside the desktop top-left legend
+  const inLegend = resolvePeakCallouts(
+    [{ id: "dotcom", text: "Dot-com 163%", x: 80, y: 90, labelWidth: 90 }],
+    1240,
+    460,
+    false
+  );
+  assert.equal(inLegend.length, 0);
+
+  // Drops overlapping second callout instead of stacking messy text
+  const overlapping = resolvePeakCallouts(
+    [
+      { id: "dotcom", text: "'00 163%", x: 200, y: 120, labelWidth: 64 },
+      { id: "peak2021", text: "'21 219%", x: 215, y: 122, labelWidth: 64 },
+    ],
+    390,
+    380,
+    true
+  );
+  assert.equal(overlapping.length, 1);
 });

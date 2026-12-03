@@ -52,6 +52,101 @@ export interface MarkerLayout {
   alignRight: boolean;
 }
 
+export interface PeakCalloutInput {
+  id: "dotcom" | "peak2021";
+  text: string;
+  x: number | null;
+  y: number | null;
+  labelWidth: number;
+}
+
+export interface PeakCalloutLayout {
+  id: "dotcom" | "peak2021";
+  text: string;
+  dotX: number;
+  dotY: number;
+  labelLeft: number;
+  labelTop: number;
+  width: number;
+}
+
+/**
+ * Compute non-overlapping pixel positions for historical Buffett peak callouts
+ * anchored directly to the Buffett curve. Drops a callout instead of letting it
+ * collide with the legend, right-edge tags, top event label, or another peak.
+ */
+export function resolvePeakCallouts(
+  inputs: readonly PeakCalloutInput[],
+  plotWidth: number,
+  plotHeight: number,
+  compact: boolean
+): PeakCalloutLayout[] {
+  if (plotWidth <= 0 || plotHeight <= 0) return [];
+  const labelHeight = 18;
+  const rightSafe = plotWidth - (compact ? 42 : 52);
+  const topSafe = 24;
+  const placed: PeakCalloutLayout[] = [];
+
+  for (const item of inputs) {
+    if (
+      item.x == null ||
+      item.y == null ||
+      !Number.isFinite(item.x) ||
+      !Number.isFinite(item.y)
+    ) {
+      continue;
+    }
+    if (item.x < 12 || item.x > plotWidth - 12) continue;
+    if (item.y < 10 || item.y > plotHeight - 10) continue;
+
+    // Keep clear of the top-left legend / mobile Lines button.
+    const inLegend = compact
+      ? item.x < 110 && item.y < 42
+      : item.x < 176 && item.y < 168;
+    if (inLegend) continue;
+
+    const width = Math.max(48, item.labelWidth);
+    let labelTop = item.y - labelHeight - 8;
+    let labelLeft = item.x - width / 2;
+
+    if (labelTop < topSafe) {
+      labelTop = Math.max(topSafe, Math.min(plotHeight - labelHeight - 6, item.y - labelHeight / 2));
+      labelLeft = item.x - width - 9;
+    }
+
+    if (labelLeft + width > rightSafe) {
+      labelLeft = item.x - width - 9;
+    }
+    labelLeft = Math.max(8, Math.min(rightSafe - width, labelLeft));
+
+    const labelHitsLegend = compact
+      ? labelLeft < 108 && labelTop < 40
+      : labelLeft < 174 && labelTop < 166;
+    if (labelHitsLegend) continue;
+
+    const overlapsExisting = placed.some(
+      (prev) =>
+        labelLeft < prev.labelLeft + prev.width + 6 &&
+        labelLeft + width + 6 > prev.labelLeft &&
+        labelTop < prev.labelTop + labelHeight + 4 &&
+        labelTop + labelHeight + 4 > prev.labelTop
+    );
+    if (overlapsExisting) continue;
+
+    placed.push({
+      id: item.id,
+      text: item.text,
+      dotX: Math.round(item.x),
+      dotY: Math.round(item.y),
+      labelLeft: Math.round(labelLeft),
+      labelTop: Math.round(labelTop),
+      width,
+    });
+  }
+
+  return placed;
+}
+
 /**
  * Compute pixel placement for a vertical date marker and its floating label.
  * Returns null when the marker coordinate is outside the visible plot width.
