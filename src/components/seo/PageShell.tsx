@@ -5,17 +5,17 @@ import type { ReceiptSlug } from "@/lib/verdict";
 export function ReceiptsNav({ current }: { current?: ReceiptSlug }) {
   return (
     <nav aria-label="Receipts" className="font-mono text-sm">
-      <ul className="flex flex-wrap gap-x-4 gap-y-1">
+        <ul className="flex flex-wrap gap-x-4 gap-y-1">
         {METRIC_PAGES.map((page) => (
           <li key={page.slug}>
             <Link
               href={page.path}
               aria-current={current === page.slug ? "page" : undefined}
-              className={
+              className={`inline-block touch-manipulation py-1 sm:py-0 ${
                 current === page.slug
                   ? "text-[var(--wr-fg)]"
                   : "text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
-              }
+              }`}
             >
               {page.slug === "buffett" ? "Buffett Indicator" : page.name}
             </Link>

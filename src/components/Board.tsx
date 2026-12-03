@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { RotateCcw } from "lucide-react";
+import { ChevronDown, RotateCcw } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { MetricInfo } from "@/components/MetricInfo";
 import { OverlayChart, type RangeCommand } from "@/components/OverlayChart";
@@ -111,6 +111,8 @@ export function Board({
   const [sharing, setSharing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [inspecting, setInspecting] = useState(false);
+  const [mobileLegendOpen, setMobileLegendOpen] = useState(false);
+  const legendBoxRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<{ url: string; blob: Promise<Blob | null> } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const legendPressRef = useRef<{
@@ -318,6 +320,25 @@ export function Board({
     };
   }, []);
 
+  useEffect(() => {
+    if (!mobileLegendOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (legendBoxRef.current?.contains(target)) return;
+      setMobileLegendOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileLegendOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileLegendOpen]);
+
   const onShare = async () => {
     if (sharing) return;
     track(
@@ -432,19 +453,81 @@ export function Board({
                   onSoloLine={soloLine}
                 />
               </div>
-              <ol
+              <div
+                ref={legendBoxRef}
                 aria-hidden={inspecting || undefined}
-                className={`pointer-events-none absolute left-2 top-1.5 z-10 flex max-h-[calc(100%-26px)] flex-col gap-0.5 overflow-y-auto rounded bg-[var(--wr-bg)]/75 px-1.5 py-1 font-mono text-[11px] leading-tight backdrop-blur-[2px] transition-opacity duration-100 sm:left-5 sm:top-2 sm:bg-[var(--wr-bg)]/55 sm:text-xs short:left-3 short:top-1 short:gap-0 short:py-0.5 short:text-[10px] short:leading-[13px] ${
+                className={`pointer-events-none absolute left-2 top-1.5 z-10 flex max-h-[calc(100%-26px)] flex-col items-start gap-1 transition-opacity duration-100 sm:left-5 sm:top-2 short:left-3 short:top-1 ${
                   inspecting ? "opacity-0" : "opacity-100"
                 }`}
               >
+                <div
+                  className={`flex items-center gap-1.5 sm:hidden ${
+                    inspecting ? "pointer-events-none" : "pointer-events-auto"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    data-mobile-legend-toggle=""
+                    aria-expanded={mobileLegendOpen}
+                    onClick={() => setMobileLegendOpen((open) => !open)}
+                    className="inline-flex min-h-[30px] touch-manipulation items-center gap-1.5 rounded border border-[var(--wr-border-bright)]/80 bg-[var(--wr-bg)]/85 px-2 py-1 font-mono text-[11px] leading-none text-[var(--wr-muted)] backdrop-blur-[3px] active:bg-white/[0.08]"
+                  >
+                    <span aria-hidden className="inline-flex items-center gap-0.5">
+                      {legend.slice(0, 3).map((entry) => (
+                        <span
+                          key={entry.slug}
+                          className="size-1.5 rounded-full"
+                          style={{
+                            background: hiddenSlugs.has(entry.slug)
+                              ? "#475569"
+                              : entry.color,
+                          }}
+                        />
+                      ))}
+                    </span>
+                    <span className="tabular-nums text-[var(--wr-fg)]">
+                      {hiddenSlugs.size > 0
+                        ? `Lines ${legend.length - hiddenSlugs.size}/${legend.length}`
+                        : "Lines"}
+                    </span>
+                    <ChevronDown
+                      aria-hidden
+                      className={`size-3 shrink-0 transition-transform duration-150 ${
+                        mobileLegendOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                  {hiddenSlugs.size > 0 && !mobileLegendOpen ? (
+                    <button
+                      type="button"
+                      data-show-all-mobile=""
+                      onClick={showAllLines}
+                      className="inline-flex min-h-[30px] touch-manipulation items-center rounded border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/90 px-2 py-1 font-mono text-[11px] leading-none text-[var(--wr-muted)] active:bg-white/[0.08]"
+                    >
+                      Show all
+                    </button>
+                  ) : null}
+                  {customWindowLabel && !mobileLegendOpen ? (
+                    <span
+                      data-mobile-visible-window=""
+                      className="pointer-events-none max-w-[150px] truncate rounded bg-[var(--wr-bg)]/80 px-1.5 py-1 font-mono text-[10px] leading-none tabular-nums text-[var(--wr-muted)] backdrop-blur-[2px]"
+                    >
+                      {customWindowLabel}
+                    </span>
+                  ) : null}
+                </div>
+                <ol
+                  className={`${
+                    mobileLegendOpen ? "flex" : "hidden"
+                  } max-h-[calc(100%-34px)] flex-col gap-0.5 overflow-y-auto rounded border border-[var(--wr-border-bright)]/60 bg-[var(--wr-bg)]/92 px-2 py-1.5 font-mono text-[12px] leading-tight shadow-lg backdrop-blur-sm sm:flex sm:max-h-full sm:border-0 sm:bg-[var(--wr-bg)]/55 sm:px-1.5 sm:py-1 sm:text-xs sm:shadow-none sm:backdrop-blur-[2px] short:gap-0 short:py-0.5 short:text-[10px] short:leading-[13px]`}
+                >
                 {legend.map((entry) => {
                   const isHidden = hiddenSlugs.has(entry.slug);
                   const isFocused = !isHidden && focusedSlug === entry.slug;
                   return (
                     <li
                       key={entry.slug}
-                      className={`flex items-center gap-1.5 ${
+                      className={`flex min-h-[34px] items-center justify-between gap-2 sm:min-h-0 sm:justify-start sm:gap-1.5 short:min-h-0 ${
                         inspecting ? "pointer-events-none" : "pointer-events-auto"
                       }`}
                     >
@@ -512,7 +595,7 @@ export function Board({
                             toggleLine(entry.slug);
                           }
                         }}
-                        className={`flex touch-manipulation items-center gap-1.5 transition-opacity duration-100 ${
+                        className={`flex min-h-[34px] flex-1 touch-manipulation items-center gap-1.5 py-1 transition-opacity duration-100 sm:min-h-0 sm:flex-none sm:py-0 short:min-h-0 short:py-0 ${
                           isHidden
                             ? "text-[var(--wr-dim)] opacity-45 line-through hover:opacity-75"
                             : isFocused
@@ -554,13 +637,14 @@ export function Board({
                       type="button"
                       data-show-all=""
                       onClick={showAllLines}
-                      className="inline-flex touch-manipulation items-center rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/90 px-1.5 py-0.5 font-mono text-[10px] leading-tight text-[var(--wr-muted)] transition-colors hover:border-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
+                      className="inline-flex min-h-[32px] touch-manipulation items-center rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/90 px-2 py-1 font-mono text-[11px] leading-tight text-[var(--wr-muted)] transition-colors hover:border-[var(--wr-muted)] hover:text-[var(--wr-fg)] sm:min-h-0 sm:px-1.5 sm:py-0.5 sm:text-[10px]"
                     >
                       Show all
                     </button>
                   </li>
                 ) : null}
-              </ol>
+                </ol>
+              </div>
             </ErrorBoundary>
           ) : (
             <div className="flex h-full items-center justify-center font-mono text-4xl text-[var(--wr-dim)]">
@@ -569,17 +653,17 @@ export function Board({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 px-3.5 py-1 sm:px-6 sm:py-2 short:px-4 short:py-0.5">
-          <div className="flex min-w-0 items-center gap-1.5 font-mono text-sm sm:gap-3 short:text-xs">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-0.5 sm:px-6 sm:py-2 short:px-4 short:py-0.5">
+          <div className="flex min-w-0 items-center gap-1 font-mono text-sm sm:gap-3 short:text-xs">
             {RANGE_WORDS.map((word) => (
               <button
                 key={word}
                 type="button"
                 aria-pressed={activePreset === word}
                 onClick={() => selectRange(word)}
-                className={`touch-manipulation px-1.5 py-1.5 first:-ml-1.5 short:py-1 ${
+                className={`inline-flex min-h-[40px] min-w-[36px] touch-manipulation items-center justify-center px-2 py-1.5 first:-ml-2 sm:min-h-0 sm:min-w-0 sm:px-1.5 sm:first:-ml-1.5 short:min-h-0 short:min-w-0 short:py-1 ${
                   activePreset === word
-                    ? "text-[var(--wr-fg)]"
+                    ? "font-semibold text-[var(--wr-fg)] sm:font-normal"
                     : "text-[var(--wr-dim)] hover:text-[var(--wr-muted)]"
                 }`}
               >
@@ -592,7 +676,7 @@ export function Board({
                 onClick={() => selectRange("ALL")}
                 data-chart-reset=""
                 title="Fit all history (or double-click chart)"
-                className="inline-flex shrink-0 touch-manipulation items-center gap-1 rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/90 px-1.5 py-0.5 font-mono text-[11px] leading-tight text-[var(--wr-muted)] transition-colors hover:border-[var(--wr-muted)] hover:text-[var(--wr-fg)] short:text-[10px]"
+                className="inline-flex min-h-[34px] shrink-0 touch-manipulation items-center gap-1 rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/90 px-2.5 py-1 font-mono text-xs leading-tight text-[var(--wr-muted)] transition-colors hover:border-[var(--wr-muted)] hover:text-[var(--wr-fg)] active:bg-white/[0.08] sm:min-h-0 sm:px-1.5 sm:py-0.5 sm:text-[11px] short:min-h-0 short:text-[10px]"
               >
                 <RotateCcw className="size-3 shrink-0" aria-hidden />
                 <span>Reset</span>
@@ -607,11 +691,11 @@ export function Board({
               </span>
             ) : null}
           </div>
-          <div className="flex shrink-0 gap-2 font-mono text-sm sm:gap-4 short:text-xs">
+          <div className="flex shrink-0 items-center gap-1 font-mono text-sm sm:gap-4 short:text-xs">
             <button
               type="button"
               onClick={onCopy}
-              className="touch-manipulation px-1.5 py-1.5 text-[var(--wr-muted)] hover:text-[var(--wr-fg)] short:py-1"
+              className="inline-flex min-h-[40px] touch-manipulation items-center px-2 py-1.5 text-[var(--wr-muted)] hover:text-[var(--wr-fg)] active:text-[var(--wr-fg)] sm:min-h-0 sm:px-1.5 short:min-h-0 short:py-1"
             >
               {copied ? "Copied" : "Copy"}
             </button>
@@ -619,7 +703,7 @@ export function Board({
               type="button"
               onClick={onShare}
               aria-busy={sharing}
-              className="touch-manipulation -mr-1.5 px-1.5 py-1.5 font-semibold hover:brightness-125 short:py-1"
+              className="inline-flex min-h-[40px] touch-manipulation items-center -mr-2 px-2 py-1.5 font-semibold hover:brightness-125 active:brightness-125 sm:min-h-0 sm:-mr-1.5 sm:px-1.5 short:min-h-0 short:py-1"
               style={{ color: verdict?.color ?? "#d5dde8" }}
             >
               {sharing ? "Cooking…" : "Share"}
@@ -633,7 +717,10 @@ export function Board({
           const points = series[receipt.metric] ?? EMPTY_SERIES;
           const value = points.at(-1)?.value ?? null;
           const number = value == null ? "—" : stickerNumber(receipt.metric, value);
-          const arrow = value == null ? null : arrowFor(points.map((point) => point.value));
+          const arrow =
+            value == null || points.length < 2
+              ? null
+              : arrowFor([points[points.length - 2].value, value]);
           const selected = slug === receipt.slug;
           const isHidden = hiddenSlugs.has(receipt.slug);
           const isFocused = !isHidden && focusedSlug === receipt.slug;
@@ -655,7 +742,7 @@ export function Board({
               onMouseLeave={() => {
                 setHoveredSlug((cur) => (cur === receipt.slug ? null : cur));
               }}
-              className={`relative flex min-w-0 flex-col items-start px-2 py-2 text-left font-mono tabular-nums transition-colors duration-100 sm:px-3.5 sm:py-2.5 short:px-1.5 short:py-1 ${
+              className={`relative flex min-h-[52px] min-w-0 flex-col items-start justify-center px-2 py-2 text-left font-mono tabular-nums transition-colors duration-100 sm:min-h-0 sm:px-3.5 sm:py-2.5 short:min-h-0 short:px-1.5 short:py-1 ${
                 isFocused
                   ? "bg-white/[0.14] text-[var(--wr-fg)]"
                   : selected
@@ -669,7 +756,7 @@ export function Board({
                 type="button"
                 aria-pressed={selected}
                 onClick={() => promote(receipt.slug, "receipt")}
-                className={`flex w-full touch-manipulation flex-col items-start gap-0.5 text-left ${
+                className={`flex h-full w-full touch-manipulation flex-col items-start justify-center gap-0.5 text-left active:opacity-80 ${
                   isFocused
                     ? "font-semibold"
                     : selected
@@ -677,10 +764,17 @@ export function Board({
                       : "hover:text-[var(--wr-muted)]"
                 }`}
               >
-                <span className="block w-full truncate pr-4 text-[9px] uppercase tracking-[0.06em] sm:pr-5 sm:text-[10px] sm:tracking-[0.14em] short:pr-4 short:text-[8.5px] short:tracking-[0.04em]">
-                  {receipt.name}
+                <span className="flex w-full items-center gap-1 pr-4 text-[9.5px] uppercase tracking-[0.06em] sm:gap-1.5 sm:pr-5 sm:text-[10px] sm:tracking-[0.14em] short:pr-4 short:text-[8.5px] short:tracking-[0.04em]">
+                  {accent ? (
+                    <span
+                      aria-hidden
+                      className="size-1.5 shrink-0 rounded-full"
+                      style={{ background: isHidden ? "#475569" : accent }}
+                    />
+                  ) : null}
+                  <span className="min-w-0 truncate">{receipt.name}</span>
                 </span>
-                <span className="whitespace-nowrap text-[12px] leading-tight sm:text-base short:text-[11px]">
+                <span className="whitespace-nowrap text-[13px] leading-tight sm:text-base short:text-[11px]">
                   {number}
                   {arrow ? <span aria-hidden> {arrow}</span> : null}
                 </span>
