@@ -7,10 +7,13 @@
  *
  * Daily nowcast: Z.1 lags about ten weeks, so past the last Z.1 quarter the
  * equity value is carried forward by the S&P 500 and divided by the latest GDP.
- * Every input is a keyless FRED CSV.
  */
 
-import { fetchFredSeries } from "./fred";
+import {
+  fetchFredSeries,
+  mapWithConcurrency,
+  type FredFetchOptions,
+} from "./fred";
 
 export const BUFFETT_INPUTS = {
   EQUITIES: "NCBEILQ027S",
@@ -93,14 +96,22 @@ export function buildBuffettSeries(
 }
 
 /** Empty when either Z.1 or GDP is unreachable; quarterly-only when the S&P read fails. */
-export async function fetchBuffettSeries(start = "1970-01-01"): Promise<BuffettPoint[]> {
+export async function fetchBuffettSeries(
+  start = "1970-01-01",
+  options?: FredFetchOptions & { concurrency?: number }
+): Promise<BuffettPoint[]> {
   const today = new Date().toISOString().slice(0, 10);
-  const [equities, gdp, market] = await Promise.all([
-    fetchFredSeries(BUFFETT_INPUTS.EQUITIES, start, undefined, 100000),
-    fetchFredSeries(BUFFETT_INPUTS.GDP, start, undefined, 100000),
+  const tasks: Array<() => Promise<Print[]>> = [
+    () => fetchFredSeries(BUFFETT_INPUTS.EQUITIES, start, undefined, 100000, options),
+    () => fetchFredSeries(BUFFETT_INPUTS.GDP, start, undefined, 100000, options),
     // Z.1 trails its quarter end by about ten weeks; a year covers any gap.
-    fetchFredSeries(BUFFETT_INPUTS.MARKET, shiftDays(today, -400)),
-  ]);
+    () => fetchFredSeries(BUFFETT_INPUTS.MARKET, shiftDays(today, -400), undefined, 10000, options),
+  ];
+  const [equities, gdp, market] = await mapWithConcurrency(
+    tasks,
+    options?.concurrency ?? 3,
+    (task) => task()
+  );
   if (equities.length === 0 || gdp.length === 0) return [];
   return buildBuffettSeries(equities, gdp, market);
 }
