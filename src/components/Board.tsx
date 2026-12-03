@@ -1,5 +1,6 @@
 "use client";
 
+import { track } from "@vercel/analytics";
 import {
   startTransition,
   useEffect,
@@ -12,6 +13,12 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { MetricInfo } from "@/components/MetricInfo";
 import { OverlayChart } from "@/components/OverlayChart";
 import { SayingLine } from "@/components/SayingLine";
+import {
+  ANALYTICS_EVENTS,
+  receiptTapProps,
+  shareTapProps,
+  type ReceiptTapSource,
+} from "@/lib/analytics-events";
 import {
   getServerBoardCache,
   readBoardCache,
@@ -160,7 +167,8 @@ export function Board({
     return () => window.clearTimeout(timer);
   }, [cardUrl]);
 
-  const promote = (next: ReceiptSlug) => {
+  const promote = (next: ReceiptSlug, source: ReceiptTapSource) => {
+    track(ANALYTICS_EVENTS.RECEIPT_TAP, receiptTapProps(next, source));
     setSlug(next);
     const url = new URL(window.location.href);
     url.searchParams.set("m", next);
@@ -183,6 +191,15 @@ export function Board({
 
   const onShare = async () => {
     if (sharing) return;
+    track(
+      ANALYTICS_EVENTS.SHARE_TAP,
+      shareTapProps({
+        metric: slug,
+        verdict: verdict?.word ?? null,
+        saying,
+        sayingIndex,
+      })
+    );
     setSharing(true);
     try {
       const cached = cardRef.current?.url === cardUrl ? cardRef.current.blob : null;
@@ -256,7 +273,7 @@ export function Board({
                       <button
                         type="button"
                         aria-pressed={selected}
-                        onClick={() => promote(entry.slug)}
+                        onClick={() => promote(entry.slug, "legend")}
                         className={`flex items-center gap-1.5 ${
                           selected ? "text-[var(--wr-fg)]" : "text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
                         }`}
@@ -342,7 +359,7 @@ export function Board({
               <button
                 type="button"
                 aria-pressed={selected}
-                onClick={() => promote(receipt.slug)}
+                onClick={() => promote(receipt.slug, "receipt")}
                 className={`flex w-full flex-col items-start gap-0.5 pr-5 text-left ${
                   selected ? "" : "hover:text-[var(--wr-muted)]"
                 }`}

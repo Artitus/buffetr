@@ -1,6 +1,8 @@
 "use client";
 
+import { track } from "@vercel/analytics";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { ANALYTICS_EVENTS, sayingShuffleProps } from "@/lib/analytics-events";
 import { pickSaying } from "@/lib/sayings";
 import type { VerdictWord } from "@/lib/verdict";
 
@@ -64,7 +66,11 @@ export function SayingLine({
   return (
     <button
       type="button"
-      onClick={() => setNonce((current) => current + 1)}
+      onClick={() => {
+        const next = nonce + 1;
+        setNonce(next);
+        track(ANALYTICS_EVENTS.SAYING_SHUFFLE, sayingShuffleProps(band, next));
+      }}
       title="Tap for another"
       aria-live="polite"
       className={`${SLOT} flex cursor-pointer items-center px-4 text-left font-mono text-[12px] leading-4 opacity-90 hover:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--wr-border-bright)] active:opacity-60 sm:px-6 sm:text-[13px] sm:leading-5 ${TONE[band ?? "COOKED"]}`}
