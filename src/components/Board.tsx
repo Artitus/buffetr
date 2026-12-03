@@ -9,9 +9,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { RotateCcw } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { MetricInfo } from "@/components/MetricInfo";
-import { OverlayChart } from "@/components/OverlayChart";
+import { OverlayChart, type RangeCommand } from "@/components/OverlayChart";
 import { SayingLine } from "@/components/SayingLine";
 import {
   ANALYTICS_EVENTS,
@@ -27,7 +28,15 @@ import {
 } from "@/lib/board-cache";
 import { METRIC_NOTES } from "@/lib/metric-notes";
 import { SAYINGS } from "@/lib/sayings";
-import { buildOverlay, formatCorrelation } from "@/lib/overlay";
+import {
+  buildOverlay,
+  formatCorrelation,
+  formatWindowLabel,
+  legendForWindow,
+  matchPresetRange,
+  presetSpan,
+  type OverlaySpan,
+} from "@/lib/overlay";
 import {
   applyLiveSeries,
   EMPTY_SERIES,
@@ -83,7 +92,11 @@ export function Board({
   );
   const [live, setLive] = useState<SeriesMap>({});
   const [slug, setSlug] = useState<ReceiptSlug>(initialSlug);
-  const [range, setRange] = useState<RangeWord>("ALL");
+  const [rangeCommand, setRangeCommand] = useState<RangeCommand>({
+    range: "ALL",
+    nonce: 0,
+  });
+  const [visibleWindow, setVisibleWindow] = useState<OverlaySpan | null>(null);
   const [saying, setSaying] = useState("");
   const [sharing, setSharing] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -150,9 +163,33 @@ export function Board({
     activeValue == null ? "—" : stickerNumber(active.metric, activeValue);
 
   const overlay = useMemo(
-    () => buildOverlay(series, range, verdict?.color ?? "#d5dde8"),
-    [range, series, verdict?.color]
+    () => buildOverlay(series, "ALL", verdict?.color ?? "#d5dde8"),
+    [series, verdict?.color]
   );
+
+  const activePreset = useMemo(
+    () => matchPresetRange(visibleWindow, overlay.span),
+    [overlay.span, visibleWindow]
+  );
+
+  const legend = useMemo(
+    () =>
+      activePreset === "ALL"
+        ? overlay.legend
+        : legendForWindow(overlay.legend, series, visibleWindow),
+    [activePreset, overlay.legend, series, visibleWindow]
+  );
+
+  const isZoomed = activePreset !== "ALL";
+  const customWindowLabel =
+    activePreset === null && visibleWindow
+      ? formatWindowLabel(visibleWindow)
+      : null;
+
+  const selectRange = (word: RangeWord) => {
+    setRangeCommand((prev) => ({ range: word, nonce: prev.nonce + 1 }));
+    setVisibleWindow(word === "ALL" ? null : presetSpan(word, overlay.span));
+  };
 
   const sayingIndex =
     verdict && saying ? SAYINGS[verdict.word].indexOf(saying) : -1;
@@ -298,6 +335,8 @@ export function Board({
                   lines={overlay.draw}
                   focus={slug}
                   span={overlay.span}
+                  rangeCommand={rangeCommand}
+                  onVisibleRangeChange={setVisibleWindow}
                   onTouchInspect={setInspecting}
                 />
               </div>
@@ -307,7 +346,7 @@ export function Board({
                   inspecting ? "opacity-0" : "opacity-100"
                 }`}
               >
-                {overlay.legend.map((entry) => {
+                {legend.map((entry) => {
                   const selected = slug === entry.slug;
                   return (
                     <li
@@ -353,16 +392,16 @@ export function Board({
           )}
         </div>
 
-        <div className="flex items-center justify-between px-3.5 py-1 sm:px-6 sm:py-2 short:px-4 short:py-0.5">
-          <div className="flex gap-1.5 font-mono text-sm sm:gap-3 short:text-xs">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-1 sm:px-6 sm:py-2 short:px-4 short:py-0.5">
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-sm sm:gap-3 short:text-xs">
             {RANGE_WORDS.map((word) => (
               <button
                 key={word}
                 type="button"
-                aria-pressed={range === word}
-                onClick={() => setRange(word)}
+                aria-pressed={activePreset === word}
+                onClick={() => selectRange(word)}
                 className={`touch-manipulation px-1.5 py-1.5 first:-ml-1.5 short:py-1 ${
-                  range === word
+                  activePreset === word
                     ? "text-[var(--wr-fg)]"
                     : "text-[var(--wr-dim)] hover:text-[var(--wr-muted)]"
                 }`}
@@ -370,8 +409,28 @@ export function Board({
                 {word}
               </button>
             ))}
+            {isZoomed ? (
+              <button
+                type="button"
+                onClick={() => selectRange("ALL")}
+                data-chart-reset=""
+                title="Fit all history (or double-click chart)"
+                className="inline-flex shrink-0 touch-manipulation items-center gap-1 rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/90 px-1.5 py-0.5 font-mono text-[11px] leading-tight text-[var(--wr-muted)] transition-colors hover:border-[var(--wr-muted)] hover:text-[var(--wr-fg)] short:text-[10px]"
+              >
+                <RotateCcw className="size-3 shrink-0" aria-hidden />
+                <span>Reset</span>
+              </button>
+            ) : null}
+            {customWindowLabel ? (
+              <span
+                data-visible-window=""
+                className="hidden truncate font-mono text-[11px] tabular-nums text-[var(--wr-dim)] sm:inline"
+              >
+                {customWindowLabel}
+              </span>
+            ) : null}
           </div>
-          <div className="flex gap-2 font-mono text-sm sm:gap-4 short:text-xs">
+          <div className="flex shrink-0 gap-2 font-mono text-sm sm:gap-4 short:text-xs">
             <button
               type="button"
               onClick={onCopy}

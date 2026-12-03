@@ -240,13 +240,19 @@ export function correlationWithReference(
   return pearson(xs, ys);
 }
 
-function cutoffDay(range: RangeWord): string {
+function cutoffDay(range: RangeWord, fromDay?: string): string {
   const years = range === "1Y" ? 1 : 5;
-  const cutoff = new Date();
-  cutoff.setFullYear(cutoff.getFullYear() - years);
-  const month = String(cutoff.getMonth() + 1).padStart(2, "0");
-  const day = String(cutoff.getDate()).padStart(2, "0");
-  return `${cutoff.getFullYear()}-${month}-${day}`;
+  const base = fromDay ? new Date(`${fromDay}T00:00:00Z`) : new Date();
+  if (fromDay) {
+    base.setUTCFullYear(base.getUTCFullYear() - years);
+    const month = String(base.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(base.getUTCDate()).padStart(2, "0");
+    return `${base.getUTCFullYear()}-${month}-${day}`;
+  }
+  base.setFullYear(base.getFullYear() - years);
+  const month = String(base.getMonth() + 1).padStart(2, "0");
+  const day = String(base.getDate()).padStart(2, "0");
+  return `${base.getFullYear()}-${month}-${day}`;
 }
 
 function todayDay(): string {
@@ -254,6 +260,196 @@ function todayDay(): string {
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   return `${now.getFullYear()}-${month}-${day}`;
+}
+
+/** Target visible span for a range preset button on the full-history chart. */
+export function presetSpan(
+  range: RangeWord,
+  fullSpan: OverlaySpan | null,
+  today = todayDay()
+): OverlaySpan | null {
+  if (!fullSpan) return null;
+  if (range === "ALL") return fullSpan;
+  const rawFrom = cutoffDay(range, today);
+  const from = rawFrom < fullSpan.from ? fullSpan.from : rawFrom;
+  if (from >= fullSpan.to) return fullSpan;
+  return { from, to: fullSpan.to };
+}
+
+/**
+ * Which range preset (if any) matches the chart's currently visible time span.
+ * Returns null when zoomed or panned into a custom window.
+ */
+export function matchPresetRange(
+  visible: OverlaySpan | null,
+  fullSpan: OverlaySpan | null,
+  today = todayDay()
+): RangeWord | null {
+  if (!visible || !fullSpan) return "ALL";
+  const fullDays = Math.max(1, daysBetween(fullSpan.from, fullSpan.to));
+  const leftGap = Math.max(0, daysBetween(fullSpan.from, visible.from));
+  const rightGap = Math.max(0, daysBetween(visible.to, fullSpan.to));
+  const allTolerance = Math.max(10, Math.min(90, Math.round(fullDays * 0.015)));
+  if (leftGap <= allTolerance && rightGap <= allTolerance) {
+    return "ALL";
+  }
+
+  const endGap = Math.abs(daysBetween(visible.to, fullSpan.to));
+  if (endGap <= 14) {
+    const start1Y = cutoffDay("1Y", today);
+    if (Math.abs(daysBetween(start1Y, visible.from)) <= 16) {
+      return "1Y";
+    }
+  }
+  if (endGap <= 25) {
+    const start5Y = cutoffDay("5Y", today);
+    if (Math.abs(daysBetween(start5Y, visible.from)) <= 45) {
+      return "5Y";
+    }
+  }
+  return null;
+}
+
+/** Points strictly inside [window.from, window.to]. */
+function pointsInWindow(points: SeriesPoint[], window: OverlaySpan): SeriesPoint[] {
+  if (points.length === 0) return [];
+  return points.filter((point) => point.date >= window.from && point.date <= window.to);
+}
+
+/** Real prints inside [window.from, window.to], plus the last print strictly before it. */
+function pairsInWindow(points: SeriesPoint[], window: OverlaySpan): SeriesPoint[] {
+  if (points.length === 0) return [];
+  let prior: SeriesPoint | null = null;
+  const inRange: SeriesPoint[] = [];
+  for (const point of points) {
+    if (point.date < window.from) {
+      prior = point;
+    } else if (point.date <= window.to) {
+      inRange.push(point);
+    } else {
+      break;
+    }
+  }
+  return prior ? [prior, ...inRange] : inRange;
+}
+
+/**
+ * Recompute legend Pearson correlations and sort order for an arbitrary visible window.
+ * Keeps Buffett first, then sorts remaining receipts by correlation (highest first).
+ */
+export function legendForWindow(
+  legend: OverlayEntry[],
+  series: SeriesMap,
+  window: OverlaySpan | null
+): OverlayEntry[] {
+  if (!window || legend.length === 0) return legend;
+  const reference = pointsInWindow(series.buffett_indicator ?? [], window);
+  const recomputed = legend.map((entry) => {
+    const metric = receiptBySlug(entry.slug).metric;
+    const correlation =
+      entry.slug === "buffett"
+        ? reference.length >= 2
+          ? 1
+          : null
+        : reference.length >= MIN_PAIRS
+          ? correlationWithReference(reference, pairsInWindow(series[metric] ?? [], window))
+          : null;
+    return {
+      entry: correlation === entry.correlation ? entry : { ...entry, correlation },
+      correlation,
+      index: RECEIPT_ORDER.get(entry.slug) ?? 0,
+    };
+  });
+
+  const buffett = recomputed.find((row) => row.entry.slug === "buffett") ?? null;
+  const others = recomputed
+    .filter((row) => row.entry.slug !== "buffett")
+    .sort(byCorrelation)
+    .map((row) => row.entry);
+  return buffett ? [buffett.entry, ...others] : others;
+}
+
+/**
+ * Drawn line value on `day`, linearly interpolated between adjacent real prints
+ * and held flat across `held`. Returns null when the series does not cover `day`.
+ */
+export function interpolatedValueOn(
+  points: SeriesPoint[],
+  held: SeriesPoint[],
+  day: string
+): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  if (points.length === 0) {
+    const start = held[0];
+    const end = held.at(-1);
+    if (start && end && day >= start.date && day <= end.date) return start.value;
+    return null;
+  }
+  if (day < points[0].date) return null;
+  const last = points[points.length - 1];
+  if (day >= last.date) {
+    if (day === last.date) return last.value;
+    const heldEnd = held.at(-1);
+    if (held.length >= 2 && heldEnd && day <= heldEnd.date) {
+      return held[0].value;
+    }
+    return null;
+  }
+  let lo = 0;
+  let hi = points.length - 1;
+  let hit = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].date <= day) {
+      hit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const left = points[hit];
+  if (left.date === day) return left.value;
+  const right = points[hit + 1];
+  if (!right) return left.value;
+  const span = daysBetween(left.date, right.date);
+  const elapsed = daysBetween(left.date, day);
+  const t = span > 0 ? Math.max(0, Math.min(1, elapsed / span)) : 0;
+  return left.value + (right.value - left.value) * t;
+}
+
+/** Right-edge tag value and draw-scale position at the visible right boundary `day`. */
+export function edgeReadingAt(
+  line: OverlayEntry,
+  day: string
+): { drawValue: number; label: string } | null {
+  const heldUntil = line.held.at(-1)?.date ?? null;
+  const realValue = valueOn(line.actual, day, heldUntil);
+  if (realValue == null) return null;
+  const drawValue = interpolatedValueOn(line.points, line.held, day);
+  if (drawValue == null || !Number.isFinite(drawValue)) return null;
+  return {
+    drawValue,
+    label: stickerNumber(receiptBySlug(line.slug).metric, realValue),
+  };
+}
+
+/** Compact visible span label for custom-zoomed ranges, e.g. "Mar '20 – Nov '22". */
+export function formatWindowLabel(window: OverlaySpan): string {
+  const fromMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(window.from);
+  const toMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(window.to);
+  if (!fromMatch || !toMatch) return `${window.from} – ${window.to}`;
+  const fromMonth = MONTHS[Number(fromMatch[2]) - 1];
+  const toMonth = MONTHS[Number(toMatch[2]) - 1];
+  if (!fromMonth || !toMonth) return `${window.from} – ${window.to}`;
+  const fromYr = fromMatch[1].slice(2);
+  const toYr = toMatch[1].slice(2);
+  if (fromMatch[1] === toMatch[1]) {
+    if (fromMatch[2] === toMatch[2]) {
+      return `${fromMonth} ${Number(fromMatch[3])} – ${Number(toMatch[3])}, '${toYr}`;
+    }
+    return `${fromMonth} – ${toMonth} '${toYr}`;
+  }
+  return `${fromMonth} '${fromYr} – ${toMonth} '${toYr}`;
 }
 
 /**
