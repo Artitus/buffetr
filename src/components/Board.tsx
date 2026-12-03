@@ -827,6 +827,8 @@ export function Board({
       <FirstVisitExplainer
         open={explainerOpen}
         accentColor={verdict?.color ?? "#d5dde8"}
+        buffettValue={buffettValue}
+        verdictWord={verdict?.word ?? null}
         onClose={closeExplainer}
       />
     </main>
