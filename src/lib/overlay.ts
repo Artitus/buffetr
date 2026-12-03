@@ -29,6 +29,17 @@ export interface OverlayEntry {
   points: SeriesPoint[];
   /** Same dates as `points`, in the series' own units. */
   actual: SeriesPoint[];
+  /**
+   * Last print carried flat to today on the 0–100 scale: [last print, today].
+   * Empty when the series already printed today.
+   */
+  held: SeriesPoint[];
+}
+
+/** Days the overlay x-axis must cover, YYYY-MM-DD. */
+export interface OverlaySpan {
+  from: string;
+  to: string;
 }
 
 const MIN_PAIRS = 3;
@@ -62,6 +73,8 @@ export interface HoverReading {
   name: string;
   color: string;
   value: string;
+  /** True past the last real print, where the line is the held value. */
+  held: boolean;
 }
 
 const MONTHS = [
@@ -82,9 +95,10 @@ const MONTHS = [
 const RECEIPT_ORDER = new Map(RECEIPTS.map((receipt, index) => [receipt.slug, index]));
 
 /** Last real print on `day` while that series' line is still drawn. */
-function valueOn(points: SeriesPoint[], day: string): number | null {
+function valueOn(points: SeriesPoint[], day: string, heldUntil: string | null): number | null {
   if (points.length === 0) return null;
-  if (day < points[0].date || day > points[points.length - 1].date) return null;
+  const end = heldUntil ?? points[points.length - 1].date;
+  if (day < points[0].date || day > end) return null;
   let lo = 0;
   let hi = points.length - 1;
   let hit = 0;
@@ -103,20 +117,23 @@ function valueOn(points: SeriesPoint[], day: string): number | null {
 
 /**
  * Sticker rows for one chart day. Values are the series' own units.
- * A series is included only while its line covers that day.
+ * A series is included only while its line (real or held) covers that day.
  * Order follows the receipt strip: Buffett, BTC, Houses, Debt, Gold, Fear, Yield, Rates.
  */
 export function hoverReadings(lines: OverlayEntry[], day: string): HoverReading[] {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
   const rows: HoverReading[] = [];
   for (const line of lines) {
-    const value = valueOn(line.actual, day);
+    const heldUntil = line.held.at(-1)?.date ?? null;
+    const value = valueOn(line.actual, day, heldUntil);
     if (value == null) continue;
+    const lastReal = line.actual.at(-1)?.date.slice(0, 10) ?? day;
     rows.push({
       slug: line.slug,
       name: line.name,
       color: line.color,
       value: stickerNumber(receiptBySlug(line.slug).metric, value),
+      held: day > lastReal,
     });
   }
   rows.sort(
@@ -238,8 +255,8 @@ function todayDay(): string {
 }
 
 /**
- * Points inside the selected range. A series that last printed before the
- * window still draws: its last value is held from the left edge to today.
+ * Points inside the selected range. A series that printed before the window
+ * starts at the left edge with that earlier print.
  * Correlation keeps using the real prints only.
  */
 function lineOnRange(points: SeriesPoint[], range: RangeWord): SeriesPoint[] {
@@ -251,11 +268,19 @@ function lineOnRange(points: SeriesPoint[], range: RangeWord): SeriesPoint[] {
   if (prior && line[0]?.date !== start) {
     line.unshift({ date: start, value: prior.value });
   }
-  if (line.length === 1) {
-    const end = todayDay();
-    if (line[0].date < end) line.push({ date: end, value: line[0].value });
-  }
   return line;
+}
+
+/** Flat segment from the last drawn point to `today`, on the 0–100 scale. */
+function heldTail(normalized: SeriesPoint[], today: string): SeriesPoint[] {
+  const last = normalized.at(-1);
+  if (!last) return [];
+  const from = last.date.slice(0, 10);
+  if (from >= today) return [];
+  return [
+    { date: from, value: last.value },
+    { date: today, value: last.value },
+  ];
 }
 
 function byCorrelation(
@@ -277,7 +302,8 @@ export function buildOverlay(
   series: SeriesMap,
   range: RangeWord,
   referenceColor: string
-): { legend: OverlayEntry[]; draw: OverlayEntry[] } {
+): { legend: OverlayEntry[]; draw: OverlayEntry[]; span: OverlaySpan | null } {
+  const today = todayDay();
   const rows = RECEIPTS.map((receipt, index) => {
     const real = filterByRange(series[receipt.metric] ?? [], range);
     return {
@@ -286,7 +312,11 @@ export function buildOverlay(
       real,
       line: lineOnRange(series[receipt.metric] ?? [], range),
     };
-  }).filter((row) => row.line.length >= 2);
+  }).filter(
+    (row) =>
+      row.line.length >= 2 ||
+      (row.line.length === 1 && row.line[0].date.slice(0, 10) < today)
+  );
 
   const reference = rows.find((row) => row.receipt.slug === "buffett")?.real ?? [];
 
@@ -300,13 +330,15 @@ export function buildOverlay(
         : reference.length >= MIN_PAIRS
           ? correlationWithReference(reference, row.real)
           : null;
+    const points = percentOfRange(row.line);
     const entry: OverlayEntry = {
       slug,
       name: row.receipt.name,
       color: slug === "buffett" ? referenceColor : RECEIPT_COLOR[slug],
       correlation,
-      points: percentOfRange(row.line),
+      points,
       actual: row.line,
+      held: heldTail(points, today),
     };
     return { entry, correlation, index: row.index };
   });
@@ -320,5 +352,16 @@ export function buildOverlay(
   const legend = buffett ? [buffett.entry, ...others] : others;
   const draw = [...others].reverse();
   if (buffett) draw.push(buffett.entry);
-  return { legend, draw };
+  return { legend, draw, span: overlaySpan(legend, range, today) };
+}
+
+function overlaySpan(lines: OverlayEntry[], range: RangeWord, today: string): OverlaySpan | null {
+  if (lines.length === 0) return null;
+  if (range !== "ALL") return { from: cutoffDay(range), to: today };
+  let from = today;
+  for (const line of lines) {
+    const first = line.points[0]?.date.slice(0, 10);
+    if (first && first < from) from = first;
+  }
+  return from < today ? { from, to: today } : null;
 }

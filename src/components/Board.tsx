@@ -179,7 +179,7 @@ export function Board({
               }
             >
               <div className="absolute inset-0">
-                <OverlayChart lines={overlay.draw} focus={slug} />
+                <OverlayChart lines={overlay.draw} focus={slug} span={overlay.span} />
               </div>
               <ol className="pointer-events-none absolute left-3 top-2 z-10 flex max-h-[46%] flex-col gap-0.5 overflow-y-auto font-mono text-[11px] leading-tight sm:left-5 sm:text-xs">
                 {overlay.legend.map((entry) => {
