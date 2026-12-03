@@ -6,6 +6,7 @@ import {
   ColorType,
   createChart,
   LineSeries,
+  LineStyle,
   type IChartApi,
   type ISeriesApi,
   type LineWidth,
@@ -18,6 +19,7 @@ import {
   stickerDate,
   type HoverReading,
   type OverlayEntry,
+  type OverlaySpan,
 } from "@/lib/overlay";
 import type { ReceiptSlug } from "@/lib/verdict";
 
@@ -32,12 +34,20 @@ interface Tip {
 interface OverlayChartProps {
   lines: OverlayEntry[];
   focus: ReceiptSlug;
+  span: OverlaySpan | null;
 }
 
-export function OverlayChart({ lines, focus }: OverlayChartProps) {
+interface DrawnLine {
+  slug: ReceiptSlug;
+  solid: ISeriesApi<"Line"> | null;
+  held: ISeriesApi<"Line"> | null;
+}
+
+export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const seriesRef = useRef<ISeriesApi<"Line">[]>([]);
+  const seriesRef = useRef<DrawnLine[]>([]);
+  const spanSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const focusRef = useRef(focus);
   const linesRef = useRef(lines);
   const tipDayRef = useRef<string | null>(null);
@@ -48,9 +58,10 @@ export function OverlayChart({ lines, focus }: OverlayChartProps) {
     .map((line) => {
       const first = line.points[0];
       const last = line.points[line.points.length - 1];
-      return `${line.slug}:${line.points.length}:${first?.date}:${last?.date}:${last?.value}`;
+      return `${line.slug}:${line.points.length}:${first?.date}:${last?.date}:${last?.value}:${line.held.at(-1)?.date}`;
     })
     .join("|");
+  const spanKey = span ? `${span.from}:${span.to}` : "";
 
   useLayoutEffect(() => {
     focusRef.current = focus;
@@ -145,6 +156,7 @@ export function OverlayChart({ lines, focus }: OverlayChartProps) {
       chart.remove();
       chartRef.current = null;
       seriesRef.current = [];
+      spanSeriesRef.current = null;
     };
   }, []);
 
@@ -152,32 +164,59 @@ export function OverlayChart({ lines, focus }: OverlayChartProps) {
     const chart = chartRef.current;
     if (!chart) return;
 
-    for (const series of seriesRef.current) {
-      chart.removeSeries(series);
+    for (const drawn of seriesRef.current) {
+      if (drawn.solid) chart.removeSeries(drawn.solid);
+      if (drawn.held) chart.removeSeries(drawn.held);
     }
     seriesRef.current = [];
+    if (spanSeriesRef.current) {
+      chart.removeSeries(spanSeriesRef.current);
+      spanSeriesRef.current = null;
+    }
 
-    for (const line of lines) {
-      if (line.points.length < 2) continue;
-      const series = chart.addSeries(LineSeries, {
-        color: lineColor(line, focusRef.current),
-        lineWidth: lineWidth(line, focusRef.current),
+    if (span) {
+      const frame = chart.addSeries(LineSeries, {
+        visible: false,
         priceLineVisible: false,
         lastValueVisible: false,
-        crosshairMarkerVisible: line.slug === focusRef.current,
+        crosshairMarkerVisible: false,
         priceScaleId: "right",
       });
       try {
-        series.setData(
-          line.points.map((point) => ({
-            time: point.date.slice(0, 10) as Time,
-            value: point.value,
-          }))
-        );
+        frame.setData([{ time: span.from as Time }, { time: span.to as Time }]);
       } catch (error) {
         console.error(error);
       }
-      seriesRef.current.push(series);
+      spanSeriesRef.current = frame;
+    }
+
+    for (const line of lines) {
+      const focused = focusRef.current;
+      const drawn: DrawnLine = { slug: line.slug, solid: null, held: null };
+      if (line.points.length >= 2) {
+        drawn.solid = chart.addSeries(LineSeries, {
+          color: lineColor(line, focused),
+          lineWidth: lineWidth(line, focused),
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: line.slug === focused,
+          priceScaleId: "right",
+        });
+        setLine(drawn.solid, line.points);
+      }
+      if (line.held.length >= 2) {
+        drawn.held = chart.addSeries(LineSeries, {
+          color: heldColor(line, focused),
+          lineWidth: lineWidth(line, focused),
+          lineStyle: LineStyle.Dashed,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+          priceScaleId: "right",
+        });
+        setLine(drawn.held, line.held);
+      }
+      seriesRef.current.push(drawn);
     }
 
     try {
@@ -185,14 +224,20 @@ export function OverlayChart({ lines, focus }: OverlayChartProps) {
     } catch (error) {
       console.error(error);
     }
-  }, [dataKey, lines, stackKey]);
+  }, [dataKey, lines, span, spanKey, stackKey]);
 
   useLayoutEffect(() => {
     lines.forEach((line, index) => {
-      seriesRef.current[index]?.applyOptions({
+      const drawn = seriesRef.current[index];
+      if (!drawn || drawn.slug !== line.slug) return;
+      drawn.solid?.applyOptions({
         color: lineColor(line, focus),
         lineWidth: lineWidth(line, focus),
         crosshairMarkerVisible: line.slug === focus,
+      });
+      drawn.held?.applyOptions({
+        color: heldColor(line, focus),
+        lineWidth: lineWidth(line, focus),
       });
     });
   }, [focus, lines]);
@@ -243,7 +288,12 @@ export function OverlayChart({ lines, focus }: OverlayChartProps) {
                       />
                       {row.name}
                     </span>
-                    <span className="tabular-nums">{row.value}</span>
+                    <span
+                      className={`tabular-nums ${row.held ? "text-[var(--wr-dim)]" : ""}`}
+                      title={row.held ? "Last print, held flat" : undefined}
+                    >
+                      {row.held ? `${row.value} ·held` : row.value}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -258,7 +308,7 @@ export function OverlayChart({ lines, focus }: OverlayChartProps) {
 function buildTip(lines: OverlayEntry[], day: string, anchorX: number, anchorY: number): Tip | null {
   const rows = hoverReadings(lines, day);
   if (rows.length === 0) return null;
-  const width = 168;
+  const width = 196;
   const height = 18 + rows.length * 16 + 14;
   let left = anchorX + 14;
   let top = anchorY - height - 10;
@@ -281,6 +331,25 @@ function lineColor(line: OverlayEntry, focus: ReceiptSlug): string {
   if (line.slug === focus) return withAlpha(line.color, 1);
   if (line.slug === "buffett") return withAlpha(line.color, 0.85);
   return withAlpha(line.color, 0.55);
+}
+
+function heldColor(line: OverlayEntry, focus: ReceiptSlug): string {
+  if (line.slug === focus) return withAlpha(line.color, 0.7);
+  if (line.slug === "buffett") return withAlpha(line.color, 0.5);
+  return withAlpha(line.color, 0.35);
+}
+
+function setLine(series: ISeriesApi<"Line">, points: { date: string; value: number }[]) {
+  try {
+    series.setData(
+      points.map((point) => ({
+        time: point.date.slice(0, 10) as Time,
+        value: point.value,
+      }))
+    );
+  } catch (error) {
+    console.error(error);
+  }
 }
 
 function withAlpha(hex: string, alpha: number): string {

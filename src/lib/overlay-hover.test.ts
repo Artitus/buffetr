@@ -15,6 +15,7 @@ function entry(
     correlation: null,
     points: actual.map((point) => ({ date: point.date, value: 50 })),
     actual,
+    held: [],
   };
 }
 
@@ -112,6 +113,53 @@ test("a held flat line still shows the real reading", () => {
   assert.ok(buffett);
   assert.ok(buffett.points.every((point) => point.value === 50));
   assert.equal(hoverReadings(draw, buffett.actual[0].date)[0]?.value, "195");
+});
+
+test("every series is held flat from its last print to today", () => {
+  const series: SeriesMap = {
+    buffett_indicator: [
+      { date: "2018-01-01", value: 100 },
+      { date: "2019-01-01", value: 150 },
+      { date: "2020-01-01", value: 180 },
+    ],
+    bitcoin: [
+      { date: "2018-06-01", value: 6000 },
+      { date: "2019-06-01", value: 9000 },
+    ],
+  };
+  const { draw, span } = buildOverlay(series, "ALL", "#d5dde8");
+  const today = span?.to;
+  assert.ok(today);
+  assert.equal(span?.from, "2018-01-01");
+  for (const line of draw) {
+    assert.equal(line.held.length, 2);
+    assert.equal(line.held[0].date, line.points.at(-1)?.date);
+    assert.equal(line.held[1].date, today);
+    assert.equal(line.held[0].value, line.held[1].value);
+  }
+
+  const later = hoverReadings(draw, "2021-03-01");
+  assert.deepEqual(
+    later.map((row) => [row.name, row.value, row.held]),
+    [
+      ["Buffett", "180", true],
+      ["BTC", "9,000", true],
+    ]
+  );
+  assert.equal(hoverReadings(draw, "2020-01-01")[0]?.held, false);
+});
+
+test("1Y spans the whole year even when nothing printed in it", () => {
+  const series: SeriesMap = {
+    buffett_indicator: [
+      { date: "2018-01-01", value: 100 },
+      { date: "2020-01-01", value: 194.889 },
+    ],
+  };
+  const { draw, span } = buildOverlay(series, "1Y", "#d5dde8");
+  assert.ok(span);
+  assert.equal(draw[0]?.points[0]?.date, span.from);
+  assert.equal(draw[0]?.held.at(-1)?.date, span.to);
 });
 
 test("crosshair times become a short sticker date", () => {
