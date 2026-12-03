@@ -1,4 +1,6 @@
+import { track } from "@vercel/analytics/server";
 import { ImageResponse } from "next/og";
+import { ANALYTICS_EVENTS, ogHitProps } from "@/lib/analytics-events";
 import { SAYINGS } from "@/lib/sayings";
 import type { MetricType } from "@/lib/supabase";
 import {
@@ -38,8 +40,22 @@ export async function GET(request: Request) {
   const sayingIndex = Number.parseInt(url.searchParams.get("s") ?? "", 10);
 
   const card = await loadCard(url.origin, receipt.metric, receipt.name);
-  if (!card) return renderCard(STATIC_FALLBACK, sayingFor(STATIC_FALLBACK.word, sayingIndex), false);
-  return renderCard(card, sayingFor(card.word, sayingIndex), true);
+  const resolved = card ?? STATIC_FALLBACK;
+  const saying = sayingFor(resolved.word, sayingIndex);
+
+  await track(
+    ANALYTICS_EVENTS.OG_HIT,
+    ogHitProps({
+      metric: slug,
+      verdict: resolved.word,
+      saying,
+      sayingIndex: saying ? sayingIndex : -1,
+      fallback: !card,
+    }),
+    { request }
+  ).catch(() => {});
+
+  return renderCard(resolved, saying, Boolean(card));
 }
 
 /** Only lines from the sayings list reach the card, picked by index. */
