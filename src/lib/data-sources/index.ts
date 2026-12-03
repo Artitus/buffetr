@@ -4,6 +4,7 @@
  */
 
 export * from "./fred";
+export * from "./buffett";
 export * from "./fred-csv";
 export * from "./metals";
 export * from "./crypto";
