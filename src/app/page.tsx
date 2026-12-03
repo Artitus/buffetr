@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
 import Link from "next/link";
 import { Board } from "@/components/Board";
 import { loadBoardSeed } from "@/lib/seed/board-seed";
@@ -7,11 +6,13 @@ import { mergeSeries } from "@/lib/series";
 import { buffettWord, displayNumber, getReading } from "@/lib/seo/readings";
 import { datasetLd, graph, organizationLd, websiteLd } from "@/lib/seo/schema";
 import { formatDay, METRIC_PAGES, pageBySlug, SITE_URL } from "@/lib/seo/site";
-import { parseSlug, receiptBySlug } from "@/lib/verdict";
+import { receiptBySlug } from "@/lib/verdict";
+
+export const revalidate = 3600;
 
 export async function generateMetadata(): Promise<Metadata> {
-  const [h, reading] = await Promise.all([headers(), getReading("buffett_indicator")]);
-  const slug = parseSlug(h.get("x-buffetr-m"));
+  const reading = await getReading("buffett_indicator");
+  const slug = "buffett";
   const now = reading.latest;
   const number = displayNumber("buffett_indicator", now?.value);
   const word = buffettWord(reading);
@@ -47,12 +48,11 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function Page() {
-  const [seed, headerList, reading] = await Promise.all([
+  const [seed, reading] = await Promise.all([
     loadBoardSeed(),
-    headers(),
     getReading("buffett_indicator"),
   ]);
-  const initialSlug = parseSlug(headerList.get("x-buffetr-m"));
+  const initialSlug = "buffett";
   const now = reading.latest;
   const initialSeries = now
     ? { ...seed, buffett_indicator: mergeSeries(seed.buffett_indicator ?? [], [now]) }
