@@ -1,82 +1,41 @@
-import type { FluxEvent } from "./flux";
+import { ALERT_SITE, postText, type Move } from "./moves";
 
-export interface TweetDraft {
-  text: string;
-  characters: number;
-  events: string[];
+export type FeedMove = Pick<Move, "id" | "slug" | "day" | "line" | "url">;
+
+function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
 }
 
-export interface RssItemDraft {
-  title: string;
-  description: string;
-  link: string;
-  guid: string;
-  pubDate: string;
-  category: string;
+function rssDate(day: string): string {
+  return new Date(`${day.slice(0, 10)}T12:00:00Z`).toUTCString();
 }
 
-const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://buffetr.app";
-
-export function composeTweet(events: FluxEvent[]): TweetDraft {
-  if (events.length === 0) {
-    return {
-      text: "Buffetr war room: no flux alerts right now. Markets quiet on monitored bands.",
-      characters: 0,
-      events: [],
-    };
-  }
-
-  const top = events.slice(0, 3);
-  const lines = top.map((e) => {
-    const sev = e.severity === "alert" ? "ALERT" : e.severity.toUpperCase();
-    return `[${sev}] ${e.message}`;
-  });
-
-  let text = `Buffetr\n${lines.join("\n")}`;
-  if (text.length > 260) {
-    text = text.slice(0, 257) + "...";
-  }
-  text = `${text}\n${SITE}`;
-
-  return {
-    text,
-    characters: text.length,
-    events: top.map((e) => e.ruleId),
-  };
-}
-
-export function composeRssItem(event: FluxEvent): RssItemDraft {
-  const guid = `buffetr-flux-${event.ruleId}-${event.recordedAt}`;
-  return {
-    title: `[${event.severity}] ${event.label}`,
-    description: event.message,
-    link: `${SITE}/#${event.metricType}`,
-    guid,
-    pubDate: new Date(event.recordedAt).toUTCString(),
-    category: event.metricType,
-  };
-}
-
-export function composeRssFeed(events: FluxEvent[]): string {
-  const items = events.map((e) => {
-    const item = composeRssItem(e);
-    return `    <item>
-      <title><![CDATA[${item.title}]]></title>
-      <description><![CDATA[${item.description}]]></description>
-      <link>${item.link}</link>
-      <guid isPermaLink="false">${item.guid}</guid>
-      <pubDate>${item.pubDate}</pubDate>
-      <category>${item.category}</category>
-    </item>`;
-  });
+export function composeRssFeed(moves: FeedMove[], now = new Date()): string {
+  const items = moves.map(
+    (move) => `    <item>
+      <title>${escapeXml(move.line)}</title>
+      <link>${escapeXml(move.url)}</link>
+      <description>${escapeXml(postText(move))}</description>
+      <guid isPermaLink="false">buffetr-${escapeXml(move.id)}</guid>
+      <pubDate>${rssDate(move.day)}</pubDate>
+      <category>${escapeXml(move.slug)}</category>
+    </item>`
+  );
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    <title>Buffetr War Room Alerts</title>
-    <link>${SITE}</link>
-    <description>Stub flux alerts for Buffetr (no live X delivery)</description>
+    <title>Buffetr alerts</title>
+    <link>${ALERT_SITE}</link>
+    <description>Big moves on the Buffetr receipts.</description>
     <language>en-us</language>
+    <atom:link href="${ALERT_SITE}/api/alerts/rss" rel="self" type="application/rss+xml"/>
+    <lastBuildDate>${now.toUTCString()}</lastBuildDate>
 ${items.join("\n")}
   </channel>
 </rss>`;

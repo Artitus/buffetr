@@ -1,2 +1,2 @@
-export * from "./flux";
+export * from "./moves";
 export * from "./compose";

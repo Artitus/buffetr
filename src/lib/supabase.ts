@@ -7,7 +7,7 @@ const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 let _anon: SupabaseClient | null = null;
 let _service: SupabaseClient | null = null;
 
-function getAnonClient(): SupabaseClient {
+export function getAnonClient(): SupabaseClient {
   if (!_anon) {
     if (!supabaseUrl || !supabaseAnonKey) {
       throw new Error(
@@ -20,7 +20,7 @@ function getAnonClient(): SupabaseClient {
 }
 
 /** Service-role client for cron / server writes. Bypasses RLS. */
-function getServiceClient(): SupabaseClient {
+export function getServiceClient(): SupabaseClient {
   if (!_service) {
     if (!supabaseUrl || !supabaseServiceRoleKey) {
       throw new Error(

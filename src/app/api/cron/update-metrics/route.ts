@@ -14,6 +14,7 @@ import {
   fetchPaxGoldHistory,
 } from "@/lib/data-sources";
 import { loadHistoricalSeed } from "@/lib/seed/load-historical";
+import { recordMoves } from "@/lib/alerts/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -323,6 +324,7 @@ export async function GET(request: Request) {
     );
 
     const anySuccess = Object.values(results).some((result) => result.success);
+    const alerts = await recordMoves();
 
     return NextResponse.json({
       success: anySuccess,
@@ -330,6 +332,7 @@ export async function GET(request: Request) {
         ? "War-room metrics updated"
         : "No metrics stored — check API keys and service role",
       results,
+      alerts,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {

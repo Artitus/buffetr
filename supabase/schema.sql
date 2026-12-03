@@ -53,3 +53,30 @@ CREATE POLICY "metrics_public_read" ON metrics
 -- fear_greed         — Crypto Fear & Greed (0-100)
 -- yield_curve        — 10Y–2Y Treasury spread (pp)
 -- credit_spread      — Baa–10Y credit spread (pp)
+
+-- Big moves detected by the daily cron. Feeds /api/alerts/rss and, when enabled, X.
+-- id = '<slug>:<kind>:<YYYY-MM-DD>' so re-detection never duplicates.
+CREATE TABLE IF NOT EXISTS alerts (
+  id VARCHAR(80) PRIMARY KEY,
+  slug VARCHAR(20) NOT NULL,
+  metric_type VARCHAR(50) NOT NULL,
+  kind VARCHAR(10) NOT NULL CHECK (kind IN ('band', 'day', 'week')),
+  moved_on DATE NOT NULL,
+  value DECIMAL(20, 6) NOT NULL,
+  previous_value DECIMAL(20, 6) NOT NULL,
+  change DECIMAL(20, 6) NOT NULL,
+  line TEXT NOT NULL,
+  posted_at TIMESTAMP WITH TIME ZONE,
+  x_post_id VARCHAR(40),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerts_moved_on ON alerts(moved_on DESC);
+
+ALTER TABLE alerts ENABLE ROW LEVEL SECURITY;
+
+-- Anon / public: read-only. Writes: service role only.
+DROP POLICY IF EXISTS "alerts_public_read" ON alerts;
+CREATE POLICY "alerts_public_read" ON alerts
+  FOR SELECT
+  USING (true);
