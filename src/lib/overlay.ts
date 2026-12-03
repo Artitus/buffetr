@@ -1,7 +1,9 @@
 import type { SeriesMap, SeriesPoint } from "@/lib/series";
 import {
   filterByRange,
+  receiptBySlug,
   RECEIPTS,
+  stickerNumber,
   type RangeWord,
   type ReceiptSlug,
 } from "@/lib/verdict";
@@ -25,6 +27,8 @@ export interface OverlayEntry {
   correlation: number | null;
   /** 0–100 within this series' own min and max on the selected range. */
   points: SeriesPoint[];
+  /** Same dates as `points`, in the series' own units. */
+  actual: SeriesPoint[];
 }
 
 const MIN_PAIRS = 3;
@@ -51,6 +55,105 @@ export function percentOfRange(points: SeriesPoint[]): SeriesPoint[] {
     date: point.date,
     value: ((point.value - min) / span) * 100,
   }));
+}
+
+export interface HoverReading {
+  slug: ReceiptSlug;
+  name: string;
+  color: string;
+  value: string;
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+const RECEIPT_ORDER = new Map(RECEIPTS.map((receipt, index) => [receipt.slug, index]));
+
+/** Last real print on `day` while that series' line is still drawn. */
+function valueOn(points: SeriesPoint[], day: string): number | null {
+  if (points.length === 0) return null;
+  if (day < points[0].date || day > points[points.length - 1].date) return null;
+  let lo = 0;
+  let hi = points.length - 1;
+  let hit = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].date <= day) {
+      hit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const value = points[hit]?.value;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Sticker rows for one chart day. Values are the series' own units.
+ * A series is included only while its line covers that day.
+ * Order follows the receipt strip: Buffett, BTC, Houses, Debt, Gold, Fear, Yield, Rates.
+ */
+export function hoverReadings(lines: OverlayEntry[], day: string): HoverReading[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
+  const rows: HoverReading[] = [];
+  for (const line of lines) {
+    const value = valueOn(line.actual, day);
+    if (value == null) continue;
+    rows.push({
+      slug: line.slug,
+      name: line.name,
+      color: line.color,
+      value: stickerNumber(receiptBySlug(line.slug).metric, value),
+    });
+  }
+  rows.sort(
+    (a, b) => (RECEIPT_ORDER.get(a.slug) ?? 0) - (RECEIPT_ORDER.get(b.slug) ?? 0)
+  );
+  return rows;
+}
+
+export function stickerDate(day: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return day;
+  const month = MONTHS[Number(match[2]) - 1];
+  if (!month) return day;
+  return `${month} ${Number(match[3])}, ${match[1]}`;
+}
+
+/** Crosshair time from lightweight-charts, as YYYY-MM-DD. */
+export function chartDay(time: unknown): string | null {
+  if (typeof time === "string") {
+    const day = time.slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+  }
+  if (typeof time === "number" && Number.isFinite(time)) {
+    const date = new Date(time * 1000);
+    if (Number.isNaN(date.getTime())) return null;
+    const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(date.getUTCDate()).padStart(2, "0");
+    return `${date.getUTCFullYear()}-${month}-${day}`;
+  }
+  if (!time || typeof time !== "object") return null;
+  if (!("year" in time) || !("month" in time) || !("day" in time)) return null;
+  const year = Number(time.year);
+  const month = Number(time.month);
+  const day = Number(time.day);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 export function formatCorrelation(value: number | null): string {
@@ -203,6 +306,7 @@ export function buildOverlay(
       color: slug === "buffett" ? referenceColor : RECEIPT_COLOR[slug],
       correlation,
       points: percentOfRange(row.line),
+      actual: row.line,
     };
     return { entry, correlation, index: row.index };
   });
