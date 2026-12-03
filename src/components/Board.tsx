@@ -12,6 +12,7 @@ import {
 } from "react";
 import { ChevronDown, RotateCcw } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { FirstVisitExplainer } from "@/components/FirstVisitExplainer";
 import { MetricInfo } from "@/components/MetricInfo";
 import { OverlayChart, type RangeCommand } from "@/components/OverlayChart";
 import { SayingLine } from "@/components/SayingLine";
@@ -27,6 +28,12 @@ import {
   subscribeBoardCache,
   writeBoardMetric,
 } from "@/lib/board-cache";
+import {
+  markExplainerSeen,
+  readExplainerServer,
+  shouldShowFirstVisitExplainer,
+  subscribeExplainer,
+} from "@/lib/explainer";
 import { METRIC_NOTES } from "@/lib/metric-notes";
 import { SAYINGS } from "@/lib/sayings";
 import {
@@ -112,6 +119,17 @@ export function Board({
   const [copied, setCopied] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [mobileLegendOpen, setMobileLegendOpen] = useState(false);
+  const [explainerManualOpen, setExplainerManualOpen] = useState(false);
+  const firstVisitOpen = useSyncExternalStore(
+    subscribeExplainer,
+    shouldShowFirstVisitExplainer,
+    readExplainerServer
+  );
+  const explainerOpen = firstVisitOpen || explainerManualOpen;
+  const closeExplainer = useCallback(() => {
+    setExplainerManualOpen(false);
+    markExplainerSeen();
+  }, []);
   const legendBoxRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<{ url: string; blob: Promise<Blob | null> } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -691,7 +709,24 @@ export function Board({
               </span>
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-1 font-mono text-sm sm:gap-4 short:text-xs">
+          <div className="flex shrink-0 items-center gap-1 font-mono text-sm sm:gap-3.5 short:text-xs">
+            <button
+              type="button"
+              data-explainer-trigger=""
+              aria-label="How Buffetr works"
+              aria-haspopup="dialog"
+              aria-expanded={explainerOpen}
+              title="How Buffetr works"
+              onClick={() => setExplainerManualOpen(true)}
+              className="inline-flex min-h-[40px] min-w-[34px] touch-manipulation items-center justify-center px-1 py-1.5 text-[var(--wr-muted)] transition-colors hover:text-[var(--wr-fg)] active:text-[var(--wr-fg)] sm:min-h-0 sm:min-w-0 sm:px-0.5 short:min-h-0 short:py-1"
+            >
+              <span
+                aria-hidden
+                className="inline-flex size-5 items-center justify-center rounded-full border border-[var(--wr-dim)] text-[11px] leading-none transition-colors hover:border-[var(--wr-fg)] sm:size-[18px] sm:text-[10px]"
+              >
+                ?
+              </span>
+            </button>
             <button
               type="button"
               onClick={onCopy}
@@ -788,6 +823,12 @@ export function Board({
       </section>
 
       {footer}
+
+      <FirstVisitExplainer
+        open={explainerOpen}
+        accentColor={verdict?.color ?? "#d5dde8"}
+        onClose={closeExplainer}
+      />
     </main>
   );
 }
