@@ -1,10 +1,12 @@
 import { ImageResponse } from "next/og";
+import { SAYINGS } from "@/lib/sayings";
 import type { MetricType } from "@/lib/supabase";
 import {
   parseSlug,
   receiptBySlug,
   stickerNumber,
   verdictFromBuffett,
+  type VerdictWord,
 } from "@/lib/verdict";
 
 export const runtime = "nodejs";
@@ -22,26 +24,36 @@ const STATIC_FALLBACK = {
   color: "#fb4d5a",
 };
 
+interface Card {
+  word: string;
+  number: string;
+  name: string;
+  color: string;
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const slug = parseSlug(url.searchParams.get("m"));
   const receipt = receiptBySlug(slug);
+  const sayingIndex = Number.parseInt(url.searchParams.get("s") ?? "", 10);
 
   const card = await loadCard(url.origin, receipt.metric, receipt.name);
-  if (!card) return renderCard(STATIC_FALLBACK, false);
-  return renderCard(card, true);
+  if (!card) return renderCard(STATIC_FALLBACK, sayingFor(STATIC_FALLBACK.word, sayingIndex), false);
+  return renderCard(card, sayingFor(card.word, sayingIndex), true);
+}
+
+/** Only lines from the sayings list reach the card, picked by index. */
+function sayingFor(word: string, index: number): string | null {
+  if (!Number.isInteger(index) || index < 0) return null;
+  const pool = SAYINGS[word as VerdictWord];
+  return pool?.[index] ?? null;
 }
 
 async function loadCard(
   origin: string,
   metric: MetricType,
   name: string
-): Promise<{
-  word: string;
-  number: string;
-  name: string;
-  color: string;
-} | null> {
+): Promise<Card | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), BUDGET_MS);
   try {
@@ -81,15 +93,7 @@ async function latestValue(
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function renderCard(
-  card: {
-    word: string;
-    number: string;
-    name: string;
-    color: string;
-  },
-  cache: boolean
-) {
+function renderCard(card: Card, saying: string | null, cache: boolean) {
   return new ImageResponse(
     (
       <div
@@ -98,45 +102,79 @@ function renderCard(
           height: "100%",
           display: "flex",
           flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
           background: "#070b10",
         }}
       >
         <div
           style={{
             display: "flex",
-            fontSize: 168,
-            fontWeight: 700,
-            letterSpacing: -6,
-            lineHeight: 0.9,
-            color: card.color,
+            flexDirection: "column",
+            justifyContent: "center",
+            padding: "0 72px",
+            height: 340,
+            background: card.color,
+            color: "#070b10",
           }}
         >
-          {card.word}
+          <div
+            style={{
+              display: "flex",
+              fontSize: 180,
+              fontWeight: 700,
+              letterSpacing: -6,
+              lineHeight: 0.9,
+            }}
+          >
+            {card.word}
+          </div>
         </div>
         <div
           style={{
             display: "flex",
-            marginTop: 28,
-            fontSize: 84,
-            fontWeight: 500,
-            color: "#e8eef6",
-            letterSpacing: -2,
+            flex: 1,
+            flexDirection: "column",
+            justifyContent: "space-between",
+            padding: "36px 72px 40px",
           }}
         >
-          {card.number}
-        </div>
-        <div
-          style={{
-            display: "flex",
-            marginTop: 18,
-            fontSize: 32,
-            color: "#8b9cb3",
-            letterSpacing: 1,
-          }}
-        >
-          {card.name}
+          <div style={{ display: "flex", alignItems: "baseline" }}>
+            <div
+              style={{
+                display: "flex",
+                fontSize: 84,
+                fontWeight: 500,
+                color: "#e8eef6",
+                letterSpacing: -2,
+                lineHeight: 1,
+              }}
+            >
+              {card.number}
+            </div>
+            <div
+              style={{
+                display: "flex",
+                marginLeft: 24,
+                fontSize: 34,
+                color: "#8b9cb3",
+                letterSpacing: 1,
+              }}
+            >
+              {card.name}
+            </div>
+          </div>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-end",
+              fontSize: 28,
+            }}
+          >
+            <div style={{ display: "flex", maxWidth: 820, color: card.color }}>
+              {saying ?? ""}
+            </div>
+            <div style={{ display: "flex", color: "#5a6d82" }}>buffetr.vercel.app</div>
+          </div>
         </div>
       </div>
     ),

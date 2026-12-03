@@ -1,6 +1,13 @@
 "use client";
 
-import { startTransition, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  startTransition,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { MetricInfo } from "@/components/MetricInfo";
 import { OverlayChart } from "@/components/OverlayChart";
@@ -12,6 +19,7 @@ import {
   writeBoardMetric,
 } from "@/lib/board-cache";
 import { METRIC_NOTES } from "@/lib/metric-notes";
+import { SAYINGS } from "@/lib/sayings";
 import { buildOverlay, formatCorrelation } from "@/lib/overlay";
 import {
   applyLiveSeries,
@@ -67,6 +75,9 @@ export function Board({
   const [live, setLive] = useState<SeriesMap>({});
   const [slug, setSlug] = useState<ReceiptSlug>(initialSlug);
   const [range, setRange] = useState<RangeWord>("ALL");
+  const [saying, setSaying] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const cardRef = useRef<{ url: string; blob: Promise<Blob | null> } | null>(null);
 
   const series = useMemo(() => {
     const seeded: SeriesMap = { ...initialSeries };
@@ -131,6 +142,22 @@ export function Board({
     [range, series, verdict?.color]
   );
 
+  const sayingIndex =
+    verdict && saying ? SAYINGS[verdict.word].indexOf(saying) : -1;
+  const cardUrl = `/og?m=${slug}${sayingIndex >= 0 ? `&s=${sayingIndex}` : ""}`;
+
+  // iOS drops the tap's share permission if the card is fetched after the tap.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (cardRef.current?.url === cardUrl) return;
+      const blob = fetch(cardUrl)
+        .then((res) => (res.ok ? res.blob() : null))
+        .catch(() => null);
+      cardRef.current = { url: cardUrl, blob };
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [cardUrl]);
+
   const promote = (next: ReceiptSlug) => {
     setSlug(next);
     const url = new URL(window.location.href);
@@ -152,6 +179,43 @@ export function Board({
     }
   };
 
+  const onShare = async () => {
+    if (sharing) return;
+    setSharing(true);
+    try {
+      const cached = cardRef.current?.url === cardUrl ? cardRef.current.blob : null;
+      const blob =
+        (await cached) ??
+        (await fetch(cardUrl)
+          .then((res) => (res.ok ? res.blob() : null))
+          .catch(() => null));
+      if (!blob) return;
+      const name = `buffetr-${slug}.png`;
+      const file = new File([blob], name, { type: "image/png" });
+      const touch = window.matchMedia("(pointer: coarse)").matches;
+      if (touch && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({
+            files: [file],
+            text: copySentence(active.name, activeNumber, verdict?.copyWord ?? null),
+            url: window.location.href,
+          });
+        } catch {
+          /* share sheet dismissed */
+        }
+        return;
+      }
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <main className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--wr-bg)] text-[var(--wr-fg)]">
       <section className="flex min-h-0 flex-1 flex-col">
@@ -167,7 +231,7 @@ export function Board({
           </p>
         </div>
 
-        <SayingLine band={verdict?.word ?? null} ready />
+        <SayingLine band={verdict?.word ?? null} ready onLine={setSaying} />
 
         <div className="relative min-h-0 flex-1">
           {overlay.draw.length >= 1 ? (
@@ -235,13 +299,24 @@ export function Board({
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={onCopy}
-            className="font-mono text-sm text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
-          >
-            Copy
-          </button>
+          <div className="flex gap-4 font-mono text-sm">
+            <button
+              type="button"
+              onClick={onCopy}
+              className="text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
+            >
+              Copy
+            </button>
+            <button
+              type="button"
+              onClick={onShare}
+              aria-busy={sharing}
+              className="font-semibold hover:brightness-125"
+              style={{ color: verdict?.color ?? "#d5dde8" }}
+            >
+              {sharing ? "Cooking…" : "Share"}
+            </button>
+          </div>
         </div>
       </section>
 

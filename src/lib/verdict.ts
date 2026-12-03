@@ -28,8 +28,8 @@ export const RECEIPTS: ReadonlyArray<{
   { slug: "debt", name: "Debt", metric: "federal_debt" },
   { slug: "gold", name: "Gold", metric: "gold" },
   { slug: "fear", name: "Fear", metric: "fear_greed" },
-  { slug: "yield", name: "Yield", metric: "yield_curve" },
-  { slug: "rates", name: "Rates", metric: "mortgage_rate" },
+  { slug: "yield", name: "10Y-2Y", metric: "yield_curve" },
+  { slug: "rates", name: "Mortgage", metric: "mortgage_rate" },
 ];
 
 const SLUGS = new Set<string>(RECEIPTS.map((r) => r.slug));

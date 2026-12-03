@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SeriesMap, SeriesPoint } from "./series";
-import { buildOverlay, chartDay, hoverReadings, stickerDate, type OverlayEntry } from "./overlay";
+import {
+  buildOverlay,
+  chartDay,
+  hoverReadings,
+  stickerDate,
+  trailingMean,
+  type OverlayEntry,
+} from "./overlay";
 
 function entry(
   slug: OverlayEntry["slug"],
@@ -160,6 +167,25 @@ test("1Y spans the whole year even when nothing printed in it", () => {
   assert.ok(span);
   assert.equal(draw[0]?.points[0]?.date, span.from);
   assert.equal(draw[0]?.held.at(-1)?.date, span.to);
+});
+
+test("fear draws a 30-day mean but hover shows the raw print", () => {
+  const fear: SeriesPoint[] = [
+    { date: "2019-01-01", value: 0 },
+    { date: "2019-01-02", value: 100 },
+    { date: "2019-01-03", value: 20 },
+    { date: "2019-03-01", value: 80 },
+  ];
+  assert.deepEqual(
+    trailingMean(fear, 30).map((point) => point.value),
+    [0, 50, 40, 80]
+  );
+
+  const { draw } = buildOverlay({ fear_greed: fear }, "ALL", "#d5dde8");
+  const line = draw.find((entry) => entry.slug === "fear");
+  assert.ok(line);
+  assert.deepEqual(line.actual, fear);
+  assert.equal(hoverReadings(draw, "2019-01-02")[0]?.value, "100");
 });
 
 test("crosshair times become a short sticker date", () => {
