@@ -88,18 +88,18 @@ test("formatExplainerThesis derives live ratio and peak comparison from real Buf
   assert.equal(high.readingPct, "248%");
   assert.equal(
     high.definitionLine,
-    "US market cap ÷ GDP. At 248%, stocks equal 2.5× annual US output."
+    "US stock market cap divided by US GDP (2.5× annual output)."
   );
   assert.equal(
     high.peakLine,
-    "At 248%, stocks sit past dot-com (163%) and 2021 (219%)."
+    "At 248%, stocks are past dot-com (163%) and 2021 (219%)."
   );
 
   const mid = formatExplainerThesis(172, peaks);
   assert.equal(mid.readingPct, "172%");
   assert.equal(
     mid.peakLine,
-    "At 172%, stocks sit past dot-com (163%) and below 2021 (219%)."
+    "At 172%, stocks are past dot-com (163%) and below 2021 (219%)."
   );
 
   const low = formatExplainerThesis(92, peaks);

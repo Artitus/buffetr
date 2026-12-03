@@ -81,8 +81,8 @@ export function PeakComparison({
         isModal ? "px-3 py-2.5 sm:px-4 sm:py-3" : "px-4 py-4 sm:px-5 sm:py-5"
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--wr-muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="text-[9.5px] font-medium uppercase tracking-[0.09em] text-[var(--wr-muted)] sm:text-[10px] sm:tracking-[0.14em]">
           Historical peaks
         </span>
         {peaks.summaryBadge ? (
@@ -93,7 +93,7 @@ export function PeakComparison({
               backgroundColor: withAlpha(accentColor, 0.12),
               borderColor: withAlpha(accentColor, 0.34),
             }}
-            className="inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums"
+            className="inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums sm:text-[10px]"
           >
             {peaks.summaryBadge}
           </span>
@@ -103,7 +103,7 @@ export function PeakComparison({
       <div className={isModal ? "mt-1 pt-4 sm:mt-1.5 sm:pt-5" : "mt-2 pt-5 sm:pt-6"}>
         <div
           className={`relative border-b border-[var(--wr-border-bright)]/70 pr-12 sm:pr-14 ${
-            isModal ? "h-[98px] sm:h-[120px]" : "h-[152px] sm:h-[180px]"
+            isModal ? "h-[82px] sm:h-[104px]" : "h-[152px] sm:h-[180px]"
           }`}
         >
           {/* 140% COOKED benchmark hairline + right-gutter label */}
