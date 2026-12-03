@@ -71,7 +71,7 @@ export default async function MetricPage({ params }: Props) {
 
   const stats: Array<[string, string, string]> = [
     ["Now", displayNumber(page.metric, now?.value), formatDay(now?.date ?? null)],
-    ["A year ago", displayNumber(page.metric, reading.yearAgo?.value), formatDay(reading.yearAgo?.date ?? null)],
+    ["1Y ago", displayNumber(page.metric, reading.yearAgo?.value), formatDay(reading.yearAgo?.date ?? null)],
     ["Record high", displayNumber(page.metric, reading.high?.value), formatDay(reading.high?.date ?? null)],
     ["Record low", displayNumber(page.metric, reading.low?.value), formatDay(reading.low?.date ?? null)],
   ];
@@ -131,21 +131,21 @@ export default async function MetricPage({ params }: Props) {
           </dl>
           <p className="mt-4 font-mono text-sm">
             <Link href={page.slug === "buffett" ? "/" : `/?m=${page.slug}`} className="underline decoration-[var(--wr-dim)] underline-offset-4 hover:decoration-[var(--wr-fg)]">
-              See it on the board, next to everything else →
+              Open on board →
             </Link>
           </p>
         </section>
 
         {isBuffett ? (
           <section className="mt-10" aria-labelledby="bands">
-            <h2 id="bands" className="text-xl font-semibold">The bands</h2>
+            <h2 id="bands" className="text-xl font-semibold">Bands</h2>
             <table className="mt-3 w-full font-mono text-sm">
               <tbody>
                 {[
-                  ["Under 75%", "Cheap", "#34d399"],
-                  ["75 to 100%", "Fine", "#d5dde8"],
-                  ["100 to 140%", "Hot", "#fbbf24"],
-                  ["Over 140%", "Cooked", "#fb4d5a"],
+                  ["< 75%", "Cheap", "#34d399"],
+                  ["75–100%", "Fine", "#d5dde8"],
+                  ["100–140%", "Hot", "#fbbf24"],
+                  ["> 140%", "Cooked", "#fb4d5a"],
                 ].map(([range, word, c]) => (
                   <tr key={word} className="border-b border-[var(--wr-border)]">
                     <td className="py-2 tabular-nums">{range}</td>
@@ -163,7 +163,7 @@ export default async function MetricPage({ params }: Props) {
               <strong>{displayNumber("buffett_indicator", buffett.latest?.value)}</strong>
               {buffettWord(buffett) ? `. ${buffettWord(buffett)}.` : "."}{" "}
               <Link href={buffettPage.path} className="underline decoration-[var(--wr-dim)] underline-offset-4 hover:decoration-[var(--wr-fg)]">
-                What the Buffett Indicator is
+                Buffett Indicator details
               </Link>
             </p>
           </section>
@@ -171,7 +171,7 @@ export default async function MetricPage({ params }: Props) {
 
         {faq.length ? (
           <section className="mt-10" aria-labelledby="faq">
-            <h2 id="faq" className="text-xl font-semibold">Questions</h2>
+            <h2 id="faq" className="text-xl font-semibold">FAQ</h2>
             <div className="mt-3 divide-y divide-[var(--wr-border)]">
               {faq.map((entry) => (
                 <div key={entry.q} className="py-3">

@@ -713,10 +713,10 @@ export function Board({
             <button
               type="button"
               data-explainer-trigger=""
-              aria-label="How Buffetr works"
+              aria-label="Help"
               aria-haspopup="dialog"
               aria-expanded={explainerOpen}
-              title="How Buffetr works"
+              title="Help"
               onClick={() => setExplainerManualOpen(true)}
               className="inline-flex min-h-[40px] min-w-[34px] touch-manipulation items-center justify-center px-1 py-1.5 text-[var(--wr-muted)] transition-colors hover:text-[var(--wr-fg)] active:text-[var(--wr-fg)] sm:min-h-0 sm:min-w-0 sm:px-0.5 short:min-h-0 short:py-1"
             >
@@ -741,7 +741,7 @@ export function Board({
               className="inline-flex min-h-[40px] touch-manipulation items-center -mr-2 px-2 py-1.5 font-semibold hover:brightness-125 active:brightness-125 sm:min-h-0 sm:-mr-1.5 sm:px-1.5 short:min-h-0 short:py-1"
               style={{ color: verdict?.color ?? "#d5dde8" }}
             >
-              {sharing ? "Cooking…" : "Share"}
+              {sharing ? "Sharing…" : "Share"}
             </button>
           </div>
         </div>

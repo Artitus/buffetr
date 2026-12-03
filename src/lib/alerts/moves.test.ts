@@ -19,7 +19,7 @@ test("Buffett band flip is one alert with the number, both words and a deep link
   ]);
   assert.equal(moves.length, 1);
   assert.equal(moves[0].kind, "band");
-  assert.match(moves[0].line, /^Buffett 142\. COOKED\. Was HOT\. /);
+  assert.equal(moves[0].line, "Buffett 142. COOKED. Was HOT.");
   assert.equal(moves[0].url, "https://buffetr.com/?m=buffett");
 });
 
@@ -28,7 +28,7 @@ test("a day move fires on its own and suppresses the week alert for that print",
     100_000, 100_000, 100_000, 100_000, 100_000, 100_000, 100_000, 90_000,
   ]));
   assert.deepEqual(moves.map((m) => m.kind), ["day"]);
-  assert.match(moves[0].line, /^BTC 90,000\. -10\.0% in a day\. /);
+  assert.equal(moves[0].line, "BTC 90,000. -10.0% in a day.");
 });
 
 test("a slow slide fires one week alert, not one per day", () => {
@@ -51,9 +51,9 @@ test("small moves and sparse prints stay quiet", () => {
 
 test("rate receipts use percentage points and fear uses points", () => {
   const [yieldMove] = detectReceiptMoves("yield", daily("2026-11-01", [0.1, 0.3]));
-  assert.match(yieldMove.line, /^10Y-2Y 0\.30%\. \+0\.20pp in a day\. /);
+  assert.equal(yieldMove.line, "10Y-2Y 0.30%. +0.20pp in a day.");
   const [fearMove] = detectReceiptMoves("fear", daily("2026-11-01", [40, 15]));
-  assert.match(fearMove.line, /^Fear 15\. -25 pts in a day\. /);
+  assert.equal(fearMove.line, "Fear 15. -25 pts in a day.");
 });
 
 test("feed is newest first and escapes XML", () => {

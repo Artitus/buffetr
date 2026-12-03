@@ -9,34 +9,34 @@ export function buffettFaq(reading: Reading): FaqEntry[] {
     {
       q: "What is the Buffett Indicator today?",
       a: now
-        ? `${displayNumber("buffett_indicator", now.value)} as of ${formatDay(now.date)}. ${word}.`
-        : "No reading right now. Check the board.",
+        ? `${displayNumber("buffett_indicator", now.value)} as of ${formatDay(now.date)} (${word}).`
+        : "No reading available.",
     },
     {
       q: "What is the Buffett Indicator?",
-      a: "The total value of US stocks divided by US GDP, as a percent. It's also called market cap to GDP.",
+      a: "Total US stock market capitalization divided by US GDP, expressed as a percentage.",
     },
     {
       q: "What is a good Buffett Indicator?",
-      a: "Under 75% is cheap. 75 to 100% is fine. 100 to 140% is hot. Over 140% is cooked.",
+      a: "Under 75%: Cheap. 75–100%: Fine. 100–140%: Hot. Over 140%: Cooked.",
     },
     {
-      q: "Has it ever been this high?",
+      q: "What is the all-time high?",
       a: high
-        ? `Record print: ${displayNumber("buffett_indicator", high.value)} on ${formatDay(high.date)}.`
-        : "No history loaded right now.",
+        ? `All-time high: ${displayNumber("buffett_indicator", high.value)} on ${formatDay(high.date)}.`
+        : "Historical data unavailable.",
     },
     {
-      q: "Why does it run hotter than it used to?",
-      a: "US companies earn more abroad than they did, rates sat near zero for years, and a few giants carry the index. Some of that is structural. Some of it is just hot.",
+      q: "Why is the ratio higher than historical averages?",
+      a: "US companies earn a larger share of revenue abroad, profit margins have expanded, interest rates stayed low for over a decade, and mega-cap companies make up a larger share of the index.",
     },
     {
       q: "Is it a timing tool?",
-      a: "No. It read hot for most of the 2010s while stocks kept climbing. It tells you the price, not the day.",
+      a: "No. Valuation ratios can stay elevated for years; the indicator measures market value relative to GDP, not short-term timing.",
     },
     {
       q: "How is it computed and how often does it update?",
-      a: "Fed Z.1 market value of US corporate equities divided by GDP, quarterly. Z.1 lands about ten weeks late, so between prints the number moves daily with the S&P 500.",
+      a: "Federal Reserve Z.1 market value of US corporate equities divided by US GDP (quarterly). Because Z.1 releases with roughly a 10-week lag, interim values are extrapolated daily using the S&P 500.",
     },
   ];
 }

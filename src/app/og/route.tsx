@@ -2,6 +2,7 @@ import { track } from "@vercel/analytics/server";
 import { ImageResponse } from "next/og";
 import { ANALYTICS_EVENTS, ogHitProps } from "@/lib/analytics-events";
 import { SAYINGS } from "@/lib/sayings";
+import { SITE_HOST } from "@/lib/seo/site";
 import type { MetricType } from "@/lib/supabase";
 import {
   parseSlug,
@@ -189,7 +190,7 @@ function renderCard(card: Card, saying: string | null, cache: boolean) {
             <div style={{ display: "flex", maxWidth: 820, color: card.color }}>
               {saying ?? ""}
             </div>
-            <div style={{ display: "flex", color: "#5a6d82" }}>buffetr.vercel.app</div>
+            <div style={{ display: "flex", color: "#5a6d82" }}>{SITE_HOST}</div>
           </div>
         </div>
       </div>

@@ -20,8 +20,8 @@ export async function generateMetadata(): Promise<Metadata> {
     ? `Buffett Indicator Today: ${number}${word ? ` (${word})` : ""} · Buffetr`
     : "Buffett Indicator Today · Buffetr";
   const description = now
-    ? `Live Buffett Indicator: US stock market cap to GDP is ${number} as of ${formatDay(now.date)}.${word ? ` ${word}.` : ""} Next to BTC, houses, debt, gold, fear, the yield curve and mortgage rates.`
-    : "Live Buffett Indicator: US stock market cap to GDP, next to BTC, houses, debt, gold, fear, the yield curve and mortgage rates.";
+    ? `US stock market cap to GDP: ${number} as of ${formatDay(now.date)}${word ? ` (${word})` : ""}. Overlaid with Bitcoin, US home prices, federal debt, gold, Crypto Fear & Greed, 10Y-2Y yield curve, and 30-year mortgage rates.`
+    : "US stock market cap to GDP overlaid with Bitcoin, US home prices, federal debt, gold, Crypto Fear & Greed, 10Y-2Y yield curve, and 30-year mortgage rates.";
   const image = `/og?m=${slug}`;
   const alt = `${receiptBySlug(slug).name} on Buffetr`;
   const url = `${SITE_URL}/`;
@@ -70,7 +70,7 @@ export default async function Page() {
         <time dateTime={now?.date}>{formatDay(now?.date ?? null)}</time>
         {word ? `. ${word}.` : "."}
       </p>
-      <nav aria-label="Receipts" className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <nav aria-label="Metrics" className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <ul className="flex flex-nowrap gap-x-3 whitespace-nowrap sm:flex-wrap short:flex-nowrap short:gap-x-2">
           {METRIC_PAGES.slice(1).map((page) => (
             <li key={page.slug}>
