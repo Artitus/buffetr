@@ -86,7 +86,10 @@ export function Board({
   const [range, setRange] = useState<RangeWord>("ALL");
   const [saying, setSaying] = useState("");
   const [sharing, setSharing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const cardRef = useRef<{ url: string; blob: Promise<Blob | null> } | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const series = useMemo(() => {
     const seeded: SeriesMap = { ...initialSeries };
@@ -184,10 +187,19 @@ export function Board({
     const line = `${sentence} ${window.location.href}`;
     try {
       await navigator.clipboard.writeText(line);
+      setCopied(true);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
     } catch {
       /* clipboard unavailable */
     }
   };
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const onShare = async () => {
     if (sharing) return;
@@ -202,51 +214,70 @@ export function Board({
     );
     setSharing(true);
     try {
+      const text = copySentence(active.name, activeNumber, verdict?.copyWord ?? null);
       const cached = cardRef.current?.url === cardUrl ? cardRef.current.blob : null;
       const blob =
         (await cached) ??
         (await fetch(cardUrl)
           .then((res) => (res.ok ? res.blob() : null))
           .catch(() => null));
-      if (!blob) return;
-      const name = `buffetr-${slug}.png`;
-      const file = new File([blob], name, { type: "image/png" });
       const touch = window.matchMedia("(pointer: coarse)").matches;
-      if (touch && navigator.canShare?.({ files: [file] })) {
+      if (blob) {
+        const name = `buffetr-${slug}.png`;
+        const file = new File([blob], name, { type: "image/png" });
+        if (touch && navigator.canShare?.({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              text,
+              url: window.location.href,
+            });
+          } catch {
+            /* share sheet dismissed */
+          }
+          return;
+        }
+        if (touch && typeof navigator.share === "function") {
+          try {
+            await navigator.share({
+              text,
+              url: window.location.href,
+            });
+          } catch {
+            /* share sheet dismissed */
+          }
+          return;
+        }
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = name;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+      } else if (touch && typeof navigator.share === "function") {
         try {
-          await navigator.share({
-            files: [file],
-            text: copySentence(active.name, activeNumber, verdict?.copyWord ?? null),
-            url: window.location.href,
-          });
+          await navigator.share({ text, url: window.location.href });
         } catch {
           /* share sheet dismissed */
         }
-        return;
       }
-      const href = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = href;
-      link.download = name;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(href), 1000);
     } finally {
       setSharing(false);
     }
   };
 
   return (
-    <main className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--wr-bg)] text-[var(--wr-fg)]">
+    <main className="board-lock board-safe flex h-screen w-full flex-col overflow-hidden bg-[var(--wr-bg)] text-[var(--wr-fg)] supports-[height:100dvh]:h-dvh">
       <section className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-end justify-between gap-4 px-4 pt-4 sm:px-6 sm:pt-5">
+        <div className="flex items-end justify-between gap-3 px-3.5 pt-3 sm:gap-4 sm:px-6 sm:pt-5 short:px-4 short:pt-1.5">
           <h1
-            className="text-5xl font-bold leading-none tracking-tight sm:text-7xl lg:text-8xl"
+            className="min-w-0 text-[clamp(2.75rem,13vw,3.75rem)] font-bold leading-none tracking-tight sm:text-7xl lg:text-8xl short:text-4xl"
             style={{ color: verdict?.color ?? "#d5dde8" }}
           >
             <span className="sr-only">Buffett Indicator today: </span>
             {verdict?.word ?? "—"}
           </h1>
-          <p className="font-mono text-3xl font-medium tabular-nums tracking-tight sm:text-5xl">
+          <p className="shrink-0 font-mono text-[clamp(1.625rem,7.5vw,2.25rem)] font-medium leading-none tabular-nums tracking-tight sm:text-5xl short:text-2xl">
             {activeNumber}
           </p>
         </div>
@@ -263,19 +294,36 @@ export function Board({
               }
             >
               <div className="absolute inset-0">
-                <OverlayChart lines={overlay.draw} focus={slug} span={overlay.span} />
+                <OverlayChart
+                  lines={overlay.draw}
+                  focus={slug}
+                  span={overlay.span}
+                  onTouchInspect={setInspecting}
+                />
               </div>
-              <ol className="pointer-events-none absolute left-3 top-2 z-10 flex max-h-[46%] flex-col gap-0.5 overflow-y-auto font-mono text-[11px] leading-tight sm:left-5 sm:text-xs">
+              <ol
+                aria-hidden={inspecting || undefined}
+                className={`pointer-events-none absolute left-2 top-1.5 z-10 flex max-h-[calc(100%-26px)] flex-col gap-0.5 overflow-y-auto rounded bg-[var(--wr-bg)]/75 px-1.5 py-1 font-mono text-[11px] leading-tight backdrop-blur-[2px] transition-opacity duration-100 sm:left-5 sm:top-2 sm:bg-[var(--wr-bg)]/55 sm:text-xs short:left-3 short:top-1 short:gap-0 short:py-0.5 short:text-[10px] short:leading-[13px] ${
+                  inspecting ? "opacity-0" : "opacity-100"
+                }`}
+              >
                 {overlay.legend.map((entry) => {
                   const selected = slug === entry.slug;
                   return (
-                    <li key={entry.slug} className="pointer-events-auto flex items-center gap-1.5">
+                    <li
+                      key={entry.slug}
+                      className={`flex items-center gap-1.5 ${
+                        inspecting ? "pointer-events-none" : "pointer-events-auto"
+                      }`}
+                    >
                       <button
                         type="button"
                         aria-pressed={selected}
                         onClick={() => promote(entry.slug, "legend")}
-                        className={`flex items-center gap-1.5 ${
-                          selected ? "text-[var(--wr-fg)]" : "text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
+                        className={`flex touch-manipulation items-center gap-1.5 ${
+                          selected
+                            ? "text-[var(--wr-fg)]"
+                            : "text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
                         }`}
                       >
                         <span
@@ -288,7 +336,11 @@ export function Board({
                           {formatCorrelation(entry.correlation)}
                         </span>
                       </button>
-                      <MetricInfo label={entry.name} note={METRIC_NOTES[entry.slug]} />
+                      <MetricInfo
+                        label={entry.name}
+                        note={METRIC_NOTES[entry.slug]}
+                        hitSlop="tight"
+                      />
                     </li>
                   );
                 })}
@@ -301,37 +353,37 @@ export function Board({
           )}
         </div>
 
-        <div className="flex items-center justify-between px-4 py-2 sm:px-6">
-          <div className="flex gap-4 font-mono text-sm">
+        <div className="flex items-center justify-between px-3.5 py-1 sm:px-6 sm:py-2 short:px-4 short:py-0.5">
+          <div className="flex gap-1.5 font-mono text-sm sm:gap-3 short:text-xs">
             {RANGE_WORDS.map((word) => (
               <button
                 key={word}
                 type="button"
                 aria-pressed={range === word}
                 onClick={() => setRange(word)}
-                className={
+                className={`touch-manipulation px-1.5 py-1.5 first:-ml-1.5 short:py-1 ${
                   range === word
                     ? "text-[var(--wr-fg)]"
                     : "text-[var(--wr-dim)] hover:text-[var(--wr-muted)]"
-                }
+                }`}
               >
                 {word}
               </button>
             ))}
           </div>
-          <div className="flex gap-4 font-mono text-sm">
+          <div className="flex gap-2 font-mono text-sm sm:gap-4 short:text-xs">
             <button
               type="button"
               onClick={onCopy}
-              className="text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
+              className="touch-manipulation px-1.5 py-1.5 text-[var(--wr-muted)] hover:text-[var(--wr-fg)] short:py-1"
             >
-              Copy
+              {copied ? "Copied" : "Copy"}
             </button>
             <button
               type="button"
               onClick={onShare}
               aria-busy={sharing}
-              className="font-semibold hover:brightness-125"
+              className="touch-manipulation -mr-1.5 px-1.5 py-1.5 font-semibold hover:brightness-125 short:py-1"
               style={{ color: verdict?.color ?? "#d5dde8" }}
             >
               {sharing ? "Cooking…" : "Share"}
@@ -340,7 +392,7 @@ export function Board({
         </div>
       </section>
 
-      <section className="grid shrink-0 grid-cols-4 gap-px border-t border-[var(--wr-border)] bg-[var(--wr-border)] lg:grid-cols-8">
+      <section className="grid shrink-0 grid-cols-4 gap-px border-t border-[var(--wr-border)] bg-[var(--wr-border)] lg:grid-cols-8 short:grid-cols-8">
         {RECEIPTS.map((receipt) => {
           const points = series[receipt.metric] ?? EMPTY_SERIES;
           const value = points.at(-1)?.value ?? null;
@@ -350,7 +402,7 @@ export function Board({
           return (
             <div
               key={receipt.slug}
-              className={`relative flex min-w-0 flex-col items-start px-3 py-2.5 text-left font-mono tabular-nums sm:px-4 ${
+              className={`relative flex min-w-0 flex-col items-start px-2 py-2 text-left font-mono tabular-nums sm:px-3.5 sm:py-2.5 short:px-1.5 short:py-1 ${
                 selected
                   ? "bg-white/10 text-[var(--wr-fg)]"
                   : "bg-[var(--wr-bg)] text-[var(--wr-dim)]"
@@ -360,19 +412,19 @@ export function Board({
                 type="button"
                 aria-pressed={selected}
                 onClick={() => promote(receipt.slug, "receipt")}
-                className={`flex w-full flex-col items-start gap-0.5 pr-5 text-left ${
+                className={`flex w-full touch-manipulation flex-col items-start gap-0.5 text-left ${
                   selected ? "" : "hover:text-[var(--wr-muted)]"
                 }`}
               >
-                <span className="text-[10px] uppercase tracking-[0.14em]">
+                <span className="block w-full truncate pr-4 text-[9px] uppercase tracking-[0.06em] sm:pr-5 sm:text-[10px] sm:tracking-[0.14em] short:pr-4 short:text-[8.5px] short:tracking-[0.04em]">
                   {receipt.name}
                 </span>
-                <span className="text-sm sm:text-base">
+                <span className="whitespace-nowrap text-[12px] leading-tight sm:text-base short:text-[11px]">
                   {number}
                   {arrow ? <span aria-hidden> {arrow}</span> : null}
                 </span>
               </button>
-              <span className="absolute right-1.5 top-2 sm:right-2">
+              <span className="absolute right-1 top-1.5 flex leading-none sm:right-2 sm:top-2 short:right-1 short:top-1">
                 <MetricInfo label={receipt.name} note={METRIC_NOTES[receipt.slug]} />
               </span>
             </div>

@@ -38,6 +38,9 @@ interface Tip {
   label: string;
   left: number;
   top: number;
+  width: number;
+  twoCol: boolean;
+  touch: boolean;
   rows: HoverReading[];
 }
 
@@ -45,6 +48,7 @@ interface OverlayChartProps {
   lines: OverlayEntry[];
   focus: ReceiptSlug;
   span: OverlaySpan | null;
+  onTouchInspect?: (active: boolean) => void;
 }
 
 interface DrawnLine {
@@ -53,15 +57,24 @@ interface DrawnLine {
   held: ISeriesApi<"Line"> | null;
 }
 
-export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
+export function OverlayChart({
+  lines,
+  focus,
+  span,
+  onTouchInspect,
+}: OverlayChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<DrawnLine[]>([]);
   const spanSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const focusRef = useRef(focus);
   const linesRef = useRef(lines);
+  const onTouchInspectRef = useRef(onTouchInspect);
   const tipDayRef = useRef<string | null>(null);
   const tipPointRef = useRef<{ x: number; y: number } | null>(null);
+  const touchPinnedRef = useRef(false);
+  const lastTouchAtRef = useRef(0);
   const [tip, setTip] = useState<Tip | null>(null);
   const [tags, setTags] = useState<EdgeTag[]>([]);
   const placeTagsRef = useRef<() => void>(() => {});
@@ -78,6 +91,14 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
   useLayoutEffect(() => {
     focusRef.current = focus;
   }, [focus]);
+
+  useLayoutEffect(() => {
+    onTouchInspectRef.current = onTouchInspect;
+  }, [onTouchInspect]);
+
+  useLayoutEffect(() => {
+    onTouchInspectRef.current?.(Boolean(tip?.touch));
+  }, [tip?.touch]);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -112,8 +133,15 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
           timeVisible: false,
           minBarSpacing: 0,
           rightOffset: 0,
+          fixLeftEdge: true,
+          fixRightEdge: true,
         },
-        handleScroll: { mouseWheel: true, pressedMouseMove: true },
+        handleScroll: {
+          mouseWheel: true,
+          pressedMouseMove: true,
+          horzTouchDrag: false,
+          vertTouchDrag: false,
+        },
         handleScale: {
           axisPressedMouseMove: true,
           mouseWheel: true,
@@ -134,22 +162,70 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
         setTags(edgeTags(linesRef.current, seriesRef.current, plotHeight));
       });
     };
-    const hideTip = () => {
+    const hideTip = (clearCrosshair = false) => {
       tipDayRef.current = null;
       tipPointRef.current = null;
+      touchPinnedRef.current = false;
       setTip((current) => (current == null ? current : null));
+      if (clearCrosshair) {
+        try {
+          chart.clearCrosshairPosition();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    const showTouchTip = (clientX: number, clientY: number) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const localX = Math.max(0, Math.min(rect.width - 1, clientX - rect.left));
+      const localY = Math.max(0, Math.min(rect.height - 1, clientY - rect.top));
+      const day = resolveDayAtX(chart, localX, rect.width, linesRef.current);
+      if (!day) {
+        hideTip(true);
+        return;
+      }
+      const snapped = chart.timeScale().timeToCoordinate(day as Time);
+      const x = snapped == null ? localX : snapped;
+      syncCrosshair(chart, seriesRef.current, linesRef.current, focusRef.current, day);
+      const next = buildTip(
+        linesRef.current,
+        day,
+        rect.left + x,
+        rect.top + localY,
+        true,
+        rect
+      );
+      if (!next) {
+        hideTip(true);
+        return;
+      }
+      tipDayRef.current = day;
+      tipPointRef.current = { x, y: localY };
+      touchPinnedRef.current = true;
+      setTip(next);
     };
     const onCrosshair = (param: MouseEventParams) => {
+      if (Date.now() - lastTouchAtRef.current < 450) return;
+      if (touchPinnedRef.current && !param.sourceEvent) return;
       const day = chartDay(param.time);
       const point = param.point;
       if (!day || !point || point.x < 0 || point.y < 0) {
         hideTip();
         return;
       }
+      touchPinnedRef.current = false;
       const rect = el.getBoundingClientRect();
       const snapped = chart.timeScale().timeToCoordinate(param.time as Time);
       const x = snapped == null ? point.x : snapped;
-      const next = buildTip(linesRef.current, day, rect.left + x, rect.top + point.y);
+      const next = buildTip(
+        linesRef.current,
+        day,
+        rect.left + x,
+        rect.top + point.y,
+        false,
+        rect
+      );
       if (!next) {
         hideTip();
         return;
@@ -162,6 +238,90 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
       hideTip();
       placeTagsRef.current();
     };
+
+    let pinching = false;
+    let touchState: {
+      startX: number;
+      startY: number;
+      moved: boolean;
+      wasPinned: boolean;
+      prevX: number | null;
+    } | null = null;
+
+    const onTouchStart = (event: TouchEvent) => {
+      lastTouchAtRef.current = Date.now();
+      if (event.touches.length >= 2) {
+        pinching = true;
+        touchState = null;
+        hideTip(true);
+        return;
+      }
+      const touch = event.touches[0];
+      if (!touch) return;
+      pinching = false;
+      touchState = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        moved: false,
+        wasPinned: touchPinnedRef.current,
+        prevX: tipPointRef.current?.x ?? null,
+      };
+      showTouchTip(touch.clientX, touch.clientY);
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      lastTouchAtRef.current = Date.now();
+      if (event.touches.length >= 2 || pinching) {
+        pinching = true;
+        hideTip(true);
+        return;
+      }
+      const touch = event.touches[0];
+      if (!touch) return;
+      event.preventDefault();
+      if (
+        touchState &&
+        Math.hypot(touch.clientX - touchState.startX, touch.clientY - touchState.startY) > 6
+      ) {
+        touchState.moved = true;
+      }
+      showTouchTip(touch.clientX, touch.clientY);
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      lastTouchAtRef.current = Date.now();
+      if (pinching) {
+        if (event.touches.length === 0) pinching = false;
+        return;
+      }
+      if (
+        touchState &&
+        !touchState.moved &&
+        touchState.wasPinned &&
+        touchState.prevX != null
+      ) {
+        const localX = touchState.startX - el.getBoundingClientRect().left;
+        if (Math.abs(localX - touchState.prevX) < 18) {
+          hideTip(true);
+        }
+      }
+      touchState = null;
+    };
+
+    const onDocumentPointerDown = (event: PointerEvent) => {
+      if (!touchPinnedRef.current) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (el.contains(target) || tipRef.current?.contains(target)) return;
+      hideTip(true);
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    document.addEventListener("pointerdown", onDocumentPointerDown);
+
     chart.subscribeCrosshairMove(onCrosshair);
     chart.timeScale().subscribeVisibleTimeRangeChange(onRange);
     const observer = new ResizeObserver(() => {
@@ -169,6 +329,7 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
         width: el.clientWidth,
         height: el.clientHeight,
       });
+      if (touchPinnedRef.current) hideTip(true);
       placeTagsRef.current();
     });
     observer.observe(el);
@@ -176,6 +337,11 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
     return () => {
       cancelAnimationFrame(frame);
       placeTagsRef.current = () => {};
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+      document.removeEventListener("pointerdown", onDocumentPointerDown);
       observer.disconnect();
       chart.unsubscribeCrosshairMove(onCrosshair);
       chart.timeScale().unsubscribeVisibleTimeRangeChange(onRange);
@@ -278,26 +444,40 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
     const rect = el.getBoundingClientRect();
     const snapped = chartRef.current?.timeScale().timeToCoordinate(day as Time) ?? null;
     const x = snapped == null ? point.x : snapped;
-    setTip(buildTip(lines, day, rect.left + x, rect.top + point.y));
+    setTip(
+      buildTip(
+        lines,
+        day,
+        rect.left + x,
+        rect.top + point.y,
+        touchPinnedRef.current,
+        rect
+      )
+    );
   }, [lines]);
 
   const label = lines.map((line) => line.name).join(", ");
 
   return (
-    <div className="relative h-full w-full">
+    <div className="relative h-full w-full overflow-hidden">
       <div
         ref={containerRef}
-        className="h-full w-full"
+        className="h-full w-full touch-none select-none"
         role="img"
         aria-label={label ? `Overlaid ${label}` : "Overlay"}
       />
-      <ul aria-hidden className="pointer-events-none absolute inset-y-0 right-1 z-[5] sm:right-2">
+      <ul
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 right-1 z-[5] sm:right-2"
+      >
         {tags.map((tag) => (
           <li
             key={tag.slug}
             style={{ top: tag.y, background: tag.color }}
-            className={`absolute right-0 -translate-y-1/2 whitespace-nowrap rounded-sm px-1 font-mono text-[10px] font-semibold leading-[14px] tabular-nums text-[#070b10] ${
-              tag.slug === focus || tag.slug === "buffett" ? "opacity-100" : "opacity-60"
+            className={`absolute right-0 -translate-y-1/2 whitespace-nowrap rounded-sm px-1 font-mono text-[9px] font-semibold leading-[13px] tabular-nums text-[#070b10] sm:text-[10px] sm:leading-[14px] ${
+              tag.slug === focus || tag.slug === "buffett"
+                ? "z-10 opacity-100"
+                : "opacity-65"
             }`}
           >
             {tag.value}
@@ -307,20 +487,44 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
       {tip && typeof document !== "undefined"
         ? createPortal(
             <div
+              ref={tipRef}
               role="tooltip"
               data-overlay-tip=""
               data-date={tip.day}
-              style={{ left: tip.left, top: tip.top }}
-              className="pointer-events-none fixed z-[80] border border-[var(--wr-border)] bg-[var(--wr-panel)] px-2 py-1.5 font-mono text-[11px] leading-tight text-[var(--wr-fg)] shadow-lg"
+              onClick={
+                tip.touch
+                  ? () => {
+                      tipDayRef.current = null;
+                      tipPointRef.current = null;
+                      touchPinnedRef.current = false;
+                      setTip(null);
+                      try {
+                        chartRef.current?.clearCrosshairPosition();
+                      } catch {
+                        /* ignore */
+                      }
+                    }
+                  : undefined
+              }
+              style={{ left: tip.left, top: tip.top, width: tip.width }}
+              className={`fixed z-[80] rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/95 px-2 py-1.5 font-mono text-[11px] leading-tight text-[var(--wr-fg)] shadow-lg backdrop-blur-sm ${
+                tip.touch ? "pointer-events-auto" : "pointer-events-none"
+              }`}
             >
               <p className="text-[10px] text-[var(--wr-dim)]">{tip.label}</p>
-              <ul className="mt-1">
+              <ul
+                className={
+                  tip.twoCol
+                    ? "mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px]"
+                    : "mt-1"
+                }
+              >
                 {tip.rows.map((row) => (
                   <li
                     key={row.slug}
-                    className="flex items-baseline justify-between gap-3 whitespace-nowrap"
+                    className="flex items-baseline justify-between gap-2 whitespace-nowrap sm:gap-3"
                   >
-                    <span className="flex items-center gap-1.5">
+                    <span className="flex min-w-0 items-center gap-1.5">
                       <span
                         aria-hidden
                         className="size-1.5 shrink-0 rounded-full"
@@ -345,24 +549,107 @@ export function OverlayChart({ lines, focus, span }: OverlayChartProps) {
   );
 }
 
-function buildTip(lines: OverlayEntry[], day: string, anchorX: number, anchorY: number): Tip | null {
+function resolveDayAtX(
+  chart: IChartApi,
+  localX: number,
+  width: number,
+  lines: OverlayEntry[]
+): string | null {
+  const direct = chartDay(chart.timeScale().coordinateToTime(localX));
+  if (direct) return direct;
+  for (const offset of [6, -6, 14, -14, 28, -28]) {
+    const clamped = Math.max(0, Math.min(width - 1, localX + offset));
+    const probe = chartDay(chart.timeScale().coordinateToTime(clamped));
+    if (probe) return probe;
+  }
+  const visible = chart.timeScale().getVisibleRange();
+  if (visible) {
+    const edge = localX < width / 2 ? visible.from : visible.to;
+    const edgeDay = chartDay(edge);
+    if (edgeDay) return edgeDay;
+  }
+  const first = lines[0];
+  if (!first) return null;
+  return localX < width / 2
+    ? (first.points[0]?.date.slice(0, 10) ?? null)
+    : (first.held.at(-1)?.date.slice(0, 10) ?? first.points.at(-1)?.date.slice(0, 10) ?? null);
+}
+
+function syncCrosshair(
+  chart: IChartApi,
+  drawn: DrawnLine[],
+  lines: OverlayEntry[],
+  focus: ReceiptSlug,
+  day: string
+) {
+  const index = lines.findIndex((line) => line.slug === focus);
+  const targetIndex = index >= 0 ? index : lines.length - 1;
+  const targetLine = lines[targetIndex];
+  const targetDrawn = drawn[targetIndex];
+  const seriesApi = targetDrawn?.solid ?? targetDrawn?.held;
+  if (!targetLine || !seriesApi) return;
+  let value = 50;
+  const pts = targetLine.points;
+  for (let i = pts.length - 1; i >= 0; i--) {
+    if (pts[i].date.slice(0, 10) <= day) {
+      value = pts[i].value;
+      break;
+    }
+  }
+  try {
+    chart.setCrosshairPosition(value, day as Time, seriesApi);
+  } catch {
+    /* ignore */
+  }
+}
+
+function buildTip(
+  lines: OverlayEntry[],
+  day: string,
+  anchorX: number,
+  anchorY: number,
+  touch: boolean,
+  chartRect: DOMRect
+): Tip | null {
   const rows = hoverReadings(lines, day);
   if (rows.length === 0) return null;
-  const width = 196;
-  const height = 18 + rows.length * 16 + 14;
-  let left = anchorX + 14;
-  let top = anchorY - height - 10;
-  const maxLeft = window.innerWidth - width - 8;
-  const maxTop = window.innerHeight - height - 8;
-  if (left > maxLeft) left = anchorX - width - 14;
-  if (left < 8) left = 8;
-  if (top < 8) top = anchorY + 16;
-  if (top > maxTop) top = Math.max(8, maxTop);
-  return { day, label: stickerDate(day), left, top, rows };
+  const twoCol = window.innerHeight <= 500 && rows.length > 4;
+  const width = twoCol
+    ? Math.min(324, window.innerWidth - 16)
+    : Math.min(204, window.innerWidth - 16);
+  const rowLines = twoCol ? Math.ceil(rows.length / 2) : rows.length;
+  const height = 18 + rowLines * (twoCol ? 15 : 16) + 14;
+  const maxLeft = Math.max(8, window.innerWidth - width - 8);
+  const maxTop = Math.max(8, window.innerHeight - height - 8);
+
+  let left: number;
+  let top: number;
+
+  if (touch) {
+    // Keep readout on the opposite side of the crosshair from the thumb so values stay readable.
+    const onRightHalf = anchorX > window.innerWidth / 2;
+    left = onRightHalf ? 8 : maxLeft;
+    if (onRightHalf && left + width + 10 > anchorX) {
+      left = Math.max(8, Math.min(maxLeft, anchorX - width - 12));
+    } else if (!onRightHalf && anchorX + 10 > left) {
+      left = Math.max(8, Math.min(maxLeft, anchorX + 12));
+    }
+    top = Math.max(8, Math.min(maxTop, chartRect.top + 6));
+  } else {
+    left = anchorX + 14;
+    top = anchorY - height - 10;
+    if (left > maxLeft) left = anchorX - width - 14;
+    if (left < 8) left = 8;
+    if (top < 8) top = anchorY + 16;
+    if (top > maxTop) top = maxTop;
+  }
+
+  return { day, label: stickerDate(day), left, top, width, twoCol, touch, rows };
 }
 
 /** Last real print per line, pinned at the right edge where its line ends. */
 function edgeTags(lines: OverlayEntry[], drawn: DrawnLine[], height: number): EdgeTag[] {
+  if (height < 40) return [];
   const tags: EdgeTag[] = [];
   lines.forEach((line, index) => {
     const series = drawn[index];
@@ -378,15 +665,20 @@ function edgeTags(lines: OverlayEntry[], drawn: DrawnLine[], height: number): Ed
       y,
     });
   });
+  if (tags.length === 0) return [];
   tags.sort((a, b) => a.y - b.y);
-  const half = TAG_GAP / 2;
+  const gap = Math.min(TAG_GAP, Math.max(12, Math.floor((height - 2) / tags.length)));
+  const half = gap / 2;
   for (let i = 0; i < tags.length; i++) {
-    const floor = i === 0 ? half : tags[i - 1].y + TAG_GAP;
+    const floor = i === 0 ? half : tags[i - 1].y + gap;
     tags[i].y = Math.max(tags[i].y, floor);
   }
   for (let i = tags.length - 1; i >= 0; i--) {
-    const ceiling = i === tags.length - 1 ? height - half : tags[i + 1].y - TAG_GAP;
+    const ceiling = i === tags.length - 1 ? height - half : tags[i + 1].y - gap;
     tags[i].y = Math.min(tags[i].y, ceiling);
+  }
+  for (const tag of tags) {
+    tag.y = Math.max(half, Math.min(height - half, tag.y));
   }
   return tags;
 }

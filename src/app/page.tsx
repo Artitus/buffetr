@@ -61,8 +61,8 @@ export default async function Page() {
   const word = buffettWord(reading);
 
   const footer = (
-    <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-0.5 border-t border-[var(--wr-border)] px-4 py-1.5 font-mono text-[10px] text-[var(--wr-dim)] sm:px-6">
-      <p>
+    <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-t border-[var(--wr-border)] px-3 py-1 font-mono text-[9px] leading-tight text-[var(--wr-dim)] sm:gap-x-4 sm:px-6 sm:py-1.5 sm:text-[10px] short:flex-nowrap short:gap-x-2 short:px-4 short:py-0.5 short:text-[8.5px]">
+      <p className="truncate">
         <Link href={buffettPage.path} className="hover:text-[var(--wr-fg)]">
           Buffett Indicator
         </Link>{" "}
@@ -70,8 +70,8 @@ export default async function Page() {
         <time dateTime={now?.date}>{formatDay(now?.date ?? null)}</time>
         {word ? `. ${word}.` : "."}
       </p>
-      <nav aria-label="Receipts">
-        <ul className="flex flex-wrap gap-x-3">
+      <nav aria-label="Receipts" className="min-w-0 shrink-0">
+        <ul className="flex flex-wrap gap-x-2.5 sm:gap-x-3 short:flex-nowrap short:gap-x-2">
           {METRIC_PAGES.slice(1).map((page) => (
             <li key={page.slug}>
               <Link href={page.path} className="hover:text-[var(--wr-fg)]">
