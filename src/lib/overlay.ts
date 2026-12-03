@@ -283,6 +283,19 @@ function heldTail(normalized: SeriesPoint[], today: string): SeriesPoint[] {
   ];
 }
 
+/**
+ * Real prints for pairing on the selected range, plus the last print before
+ * it. A quarterly series has only two or three prints in a year; the earlier
+ * one pairs with Buffett prints near the left edge, still within 120 days.
+ */
+function pairsOnRange(points: SeriesPoint[], range: RangeWord): SeriesPoint[] {
+  if (range === "ALL" || points.length === 0) return points;
+  const start = cutoffDay(range);
+  const prior = [...points].reverse().find((point) => point.date < start);
+  const inRange = filterByRange(points, range);
+  return prior ? [prior, ...inRange] : inRange;
+}
+
 function byCorrelation(
   a: { correlation: number | null; index: number },
   b: { correlation: number | null; index: number }
@@ -328,7 +341,10 @@ export function buildOverlay(
           ? 1
           : null
         : reference.length >= MIN_PAIRS
-          ? correlationWithReference(reference, row.real)
+          ? correlationWithReference(
+              reference,
+              pairsOnRange(series[row.receipt.metric] ?? [], range)
+            )
           : null;
     const points = percentOfRange(row.line);
     const entry: OverlayEntry = {
