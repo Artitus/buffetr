@@ -5,8 +5,11 @@ import { createPortal } from "react-dom";
 import {
   ColorType,
   createChart,
+  CrosshairMode,
   LineSeries,
   LineStyle,
+  TrackingModeExitMode,
+  type AutoscaleInfo,
   type IChartApi,
   type ISeriesApi,
   type LineWidth,
@@ -15,13 +18,17 @@ import {
 } from "lightweight-charts";
 import {
   chartDay,
+  edgeReadingAt,
   hoverReadings,
+  interpolatedValueOn,
+  matchPresetRange,
+  presetSpan,
   stickerDate,
   type HoverReading,
   type OverlayEntry,
   type OverlaySpan,
 } from "@/lib/overlay";
-import { receiptBySlug, stickerNumber, type ReceiptSlug } from "@/lib/verdict";
+import type { RangeWord, ReceiptSlug } from "@/lib/verdict";
 
 interface EdgeTag {
   slug: ReceiptSlug;
@@ -44,10 +51,17 @@ interface Tip {
   rows: HoverReading[];
 }
 
+export interface RangeCommand {
+  range: RangeWord;
+  nonce: number;
+}
+
 interface OverlayChartProps {
   lines: OverlayEntry[];
   focus: ReceiptSlug;
   span: OverlaySpan | null;
+  rangeCommand: RangeCommand;
+  onVisibleRangeChange?: (visible: OverlaySpan | null) => void;
   onTouchInspect?: (active: boolean) => void;
 }
 
@@ -57,12 +71,25 @@ interface DrawnLine {
   held: ISeriesApi<"Line"> | null;
 }
 
+type SavedView =
+  | { mode: "preset"; range: RangeWord }
+  | { mode: "custom"; window: OverlaySpan };
+
+const PRICE_FORMAT = {
+  type: "price" as const,
+  precision: 6,
+  minMove: 0.000001,
+};
+
 export function OverlayChart({
   lines,
   focus,
   span,
+  rangeCommand,
+  onVisibleRangeChange,
   onTouchInspect,
 }: OverlayChartProps) {
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -70,14 +97,27 @@ export function OverlayChart({
   const spanSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const focusRef = useRef(focus);
   const linesRef = useRef(lines);
+  const spanRef = useRef(span);
+  const onVisibleRangeChangeRef = useRef(onVisibleRangeChange);
   const onTouchInspectRef = useRef(onTouchInspect);
   const tipDayRef = useRef<string | null>(null);
   const tipPointRef = useRef<{ x: number; y: number } | null>(null);
   const touchPinnedRef = useRef(false);
+  const wasPinnedOnTouchStartRef = useRef(false);
+  const isTouchInteractionRef = useRef(false);
   const lastTouchAtRef = useRef(0);
+  const savedViewRef = useRef<SavedView>({ mode: "preset", range: rangeCommand.range });
+  const lastAppliedNonceRef = useRef(-1);
+  const programmaticRef = useRef(false);
+  const programmaticFrameRef = useRef(0);
+  const lastNotifiedKeyRef = useRef<string>("ALL");
   const [tip, setTip] = useState<Tip | null>(null);
   const [tags, setTags] = useState<EdgeTag[]>([]);
+  const [dragging, setDragging] = useState(false);
   const placeTagsRef = useRef<() => void>(() => {});
+  const applyPresetRef = useRef<(range: RangeWord) => void>(() => {});
+  const restoreViewRef = useRef<() => void>(() => {});
+
   const stackKey = lines.map((line) => line.slug).join(",");
   const dataKey = lines
     .map((line) => {
@@ -93,6 +133,14 @@ export function OverlayChart({
   }, [focus]);
 
   useLayoutEffect(() => {
+    spanRef.current = span;
+  }, [span]);
+
+  useLayoutEffect(() => {
+    onVisibleRangeChangeRef.current = onVisibleRangeChange;
+  }, [onVisibleRangeChange]);
+
+  useLayoutEffect(() => {
     onTouchInspectRef.current = onTouchInspect;
   }, [onTouchInspect]);
 
@@ -102,7 +150,8 @@ export function OverlayChart({
 
   useLayoutEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
+    const wrapper = wrapperRef.current;
+    if (!el || !wrapper) return;
 
     let chart: IChartApi;
     try {
@@ -120,32 +169,54 @@ export function OverlayChart({
         width: el.clientWidth,
         height: el.clientHeight,
         crosshair: {
-          vertLine: { color: "#5a6d82", labelBackgroundColor: "#1a2332" },
+          mode: CrosshairMode.Normal,
+          vertLine: {
+            visible: true,
+            color: "#5a6d82",
+            width: 1,
+            style: LineStyle.Dashed,
+            labelVisible: true,
+            labelBackgroundColor: "#1a2332",
+          },
           horzLine: { visible: false, labelVisible: false },
         },
         rightPriceScale: {
           visible: false,
+          autoScale: true,
           scaleMargins: { top: 0.08, bottom: 0.06 },
         },
         leftPriceScale: { visible: false },
+        overlayPriceScales: {
+          scaleMargins: { top: 0.08, bottom: 0.06 },
+        },
         timeScale: {
           borderColor: "#2d3e50",
           timeVisible: false,
           minBarSpacing: 0,
+          maxBarSpacing: 120,
           rightOffset: 0,
           fixLeftEdge: true,
           fixRightEdge: true,
+          lockVisibleTimeRangeOnResize: true,
         },
         handleScroll: {
           mouseWheel: true,
           pressedMouseMove: true,
-          horzTouchDrag: false,
-          vertTouchDrag: false,
+          horzTouchDrag: true,
+          vertTouchDrag: true,
         },
         handleScale: {
-          axisPressedMouseMove: true,
+          axisPressedMouseMove: { time: true, price: false },
+          axisDoubleClickReset: { time: false, price: false },
           mouseWheel: true,
-          pinch: true,
+          pinch: false,
+        },
+        kineticScroll: {
+          mouse: true,
+          touch: true,
+        },
+        trackingMode: {
+          exitMode: TrackingModeExitMode.OnNextTap,
         },
       });
     } catch (error) {
@@ -154,14 +225,21 @@ export function OverlayChart({
     }
 
     chartRef.current = chart;
-    let frame = 0;
-    placeTagsRef.current = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const plotHeight = el.clientHeight - chart.timeScale().height();
-        setTags(edgeTags(linesRef.current, seriesRef.current, plotHeight));
-      });
+    let tagFrame = 0;
+    let rangeFrame = 0;
+
+    const placeTagsNow = () => {
+      const plotHeight = el.clientHeight - chart.timeScale().height();
+      const visible = chart.timeScale().getVisibleRange();
+      const edgeDay = chartDay(visible?.to) ?? spanRef.current?.to ?? null;
+      setTags(edgeTags(linesRef.current, seriesRef.current, plotHeight, edgeDay));
     };
+
+    placeTagsRef.current = () => {
+      cancelAnimationFrame(tagFrame);
+      tagFrame = requestAnimationFrame(placeTagsNow);
+    };
+
     const hideTip = (clearCrosshair = false) => {
       tipDayRef.current = null;
       tipPointRef.current = null;
@@ -175,6 +253,82 @@ export function OverlayChart({
         }
       }
     };
+
+    const markProgrammatic = () => {
+      programmaticRef.current = true;
+      cancelAnimationFrame(programmaticFrameRef.current);
+      programmaticFrameRef.current = requestAnimationFrame(() => {
+        programmaticRef.current = false;
+      });
+    };
+
+    const setWindowClamped = (window: OverlaySpan) => {
+      const full = spanRef.current;
+      const from = full && window.from < full.from ? full.from : window.from;
+      const to = full && window.to > full.to ? full.to : window.to;
+      if (from < to) {
+        chart.timeScale().setVisibleRange({ from: from as Time, to: to as Time });
+      } else {
+        chart.timeScale().fitContent();
+      }
+    };
+
+    const emitVisibleWindow = (window: OverlaySpan | null) => {
+      const key = window ? `${window.from}:${window.to}` : "ALL";
+      if (lastNotifiedKeyRef.current === key) return;
+      lastNotifiedKeyRef.current = key;
+      onVisibleRangeChangeRef.current?.(window);
+    };
+
+    applyPresetRef.current = (range: RangeWord) => {
+      markProgrammatic();
+      hideTip(true);
+      const full = spanRef.current;
+      try {
+        if (range === "ALL" || !full) {
+          chart.timeScale().fitContent();
+          savedViewRef.current = { mode: "preset", range: "ALL" };
+          emitVisibleWindow(null);
+        } else {
+          const target = presetSpan(range, full);
+          if (target && target.from < target.to) {
+            setWindowClamped(target);
+            savedViewRef.current = { mode: "preset", range };
+            emitVisibleWindow(target);
+          } else {
+            chart.timeScale().fitContent();
+            savedViewRef.current = { mode: "preset", range: "ALL" };
+            emitVisibleWindow(null);
+          }
+        }
+      } catch (error) {
+        console.error(error);
+      }
+      placeTagsRef.current();
+    };
+
+    restoreViewRef.current = () => {
+      markProgrammatic();
+      const saved = savedViewRef.current;
+      try {
+        if (saved.mode === "custom") {
+          setWindowClamped(saved.window);
+        } else if (saved.range === "ALL" || !spanRef.current) {
+          chart.timeScale().fitContent();
+        } else {
+          const target = presetSpan(saved.range, spanRef.current);
+          if (target && target.from < target.to) {
+            setWindowClamped(target);
+          } else {
+            chart.timeScale().fitContent();
+          }
+        }
+      } catch (error) {
+        console.error(error);
+      }
+      placeTagsRef.current();
+    };
+
     const showTouchTip = (clientX: number, clientY: number) => {
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
@@ -187,7 +341,7 @@ export function OverlayChart({
       }
       const snapped = chart.timeScale().timeToCoordinate(day as Time);
       const x = snapped == null ? localX : snapped;
-      syncCrosshair(chart, seriesRef.current, linesRef.current, focusRef.current, day);
+      syncCrosshair(chart, spanSeriesRef.current, seriesRef.current, day);
       const next = buildTip(
         linesRef.current,
         day,
@@ -205,16 +359,17 @@ export function OverlayChart({
       touchPinnedRef.current = true;
       setTip(next);
     };
+
     const onCrosshair = (param: MouseEventParams) => {
-      if (Date.now() - lastTouchAtRef.current < 450) return;
-      if (touchPinnedRef.current && !param.sourceEvent) return;
+      const isRecentTouch =
+        isTouchInteractionRef.current || Date.now() - lastTouchAtRef.current < 500;
       const day = chartDay(param.time);
       const point = param.point;
       if (!day || !point || point.x < 0 || point.y < 0) {
+        if (touchPinnedRef.current && !param.sourceEvent) return;
         hideTip();
         return;
       }
-      touchPinnedRef.current = false;
       const rect = el.getBoundingClientRect();
       const snapped = chart.timeScale().timeToCoordinate(param.time as Time);
       const x = snapped == null ? point.x : snapped;
@@ -223,7 +378,7 @@ export function OverlayChart({
         day,
         rect.left + x,
         rect.top + point.y,
-        false,
+        isRecentTouch,
         rect
       );
       if (!next) {
@@ -232,80 +387,148 @@ export function OverlayChart({
       }
       tipDayRef.current = day;
       tipPointRef.current = point;
+      touchPinnedRef.current = isRecentTouch;
       setTip(next);
     };
-    const onRange = () => {
+
+    let pinch: {
+      dist: number;
+      midX: number;
+      from: number;
+      to: number;
+      width: number;
+    } | null = null;
+    let lastPinchEndAt = 0;
+
+    const onClick = (param: MouseEventParams) => {
+      const isRecentTouch =
+        isTouchInteractionRef.current || Date.now() - lastTouchAtRef.current < 500;
+      if (!isRecentTouch) return;
+      if (Date.now() - lastPinchEndAt < 250) return;
+      if (wasPinnedOnTouchStartRef.current) {
+        hideTip(true);
+        return;
+      }
+      const point = param.point;
+      if (!point || point.x < 0 || point.y < 0) return;
+      const rect = el.getBoundingClientRect();
+      showTouchTip(rect.left + point.x, rect.top + point.y);
+    };
+
+    const onResetAll = () => {
+      applyPresetRef.current("ALL");
+    };
+
+    const onVisibleTimeRange = () => {
       hideTip();
+      placeTagsRef.current();
+      cancelAnimationFrame(rangeFrame);
+      rangeFrame = requestAnimationFrame(() => {
+        const visible = chart.timeScale().getVisibleRange();
+        const from = chartDay(visible?.from);
+        const to = chartDay(visible?.to);
+        if (!from || !to) return;
+        const window: OverlaySpan = { from, to };
+        const matched = matchPresetRange(window, spanRef.current);
+        if (!programmaticRef.current) {
+          savedViewRef.current =
+            matched === "ALL"
+              ? { mode: "preset", range: "ALL" }
+              : { mode: "custom", window };
+        }
+        emitVisibleWindow(matched === "ALL" ? null : window);
+      });
+    };
+
+    const onVisibleLogicalRange = () => {
       placeTagsRef.current();
     };
 
-    let pinching = false;
-    let touchState: {
-      startX: number;
-      startY: number;
-      moved: boolean;
-      wasPinned: boolean;
-      prevX: number | null;
-    } | null = null;
-
-    const onTouchStart = (event: TouchEvent) => {
-      lastTouchAtRef.current = Date.now();
-      if (event.touches.length >= 2) {
-        pinching = true;
-        touchState = null;
-        hideTip(true);
-        return;
-      }
-      const touch = event.touches[0];
-      if (!touch) return;
-      pinching = false;
-      touchState = {
-        startX: touch.clientX,
-        startY: touch.clientY,
-        moved: false,
-        wasPinned: touchPinnedRef.current,
-        prevX: tipPointRef.current?.x ?? null,
+    const beginPinch = (touches: TouchList) => {
+      if (touches.length < 2) return;
+      const dist = Math.hypot(
+        touches[1].clientX - touches[0].clientX,
+        touches[1].clientY - touches[0].clientY
+      );
+      if (dist < 8) return;
+      const logical = chart.timeScale().getVisibleLogicalRange();
+      if (!logical) return;
+      const rect = el.getBoundingClientRect();
+      pinch = {
+        dist,
+        midX: (touches[0].clientX + touches[1].clientX) / 2 - rect.left,
+        from: logical.from,
+        to: logical.to,
+        width: Math.max(1, rect.width),
       };
-      showTouchTip(touch.clientX, touch.clientY);
     };
 
-    const onTouchMove = (event: TouchEvent) => {
+    const onTouchStartCapture = (event: TouchEvent) => {
       lastTouchAtRef.current = Date.now();
-      if (event.touches.length >= 2 || pinching) {
-        pinching = true;
+      isTouchInteractionRef.current = true;
+      if (event.touches.length === 1) {
+        wasPinnedOnTouchStartRef.current = touchPinnedRef.current;
+        return;
+      }
+      if (event.touches.length === 2) {
         hideTip(true);
-        return;
+        beginPinch(event.touches);
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
       }
-      const touch = event.touches[0];
-      if (!touch) return;
-      event.preventDefault();
-      if (
-        touchState &&
-        Math.hypot(touch.clientX - touchState.startX, touch.clientY - touchState.startY) > 6
-      ) {
-        touchState.moved = true;
-      }
-      showTouchTip(touch.clientX, touch.clientY);
     };
 
-    const onTouchEnd = (event: TouchEvent) => {
-      lastTouchAtRef.current = Date.now();
-      if (pinching) {
-        if (event.touches.length === 0) pinching = false;
-        return;
+    const onTouchMoveCapture = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      if (!pinch) beginPinch(event.touches);
+      if (pinch) {
+        const dist = Math.hypot(
+          event.touches[1].clientX - event.touches[0].clientX,
+          event.touches[1].clientY - event.touches[0].clientY
+        );
+        const ratio = Math.max(0.05, Math.min(20, dist / pinch.dist));
+        const rect = el.getBoundingClientRect();
+        const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2 - rect.left;
+        const startSpan = pinch.to - pinch.from;
+        const minSpan = Math.max(8, pinch.width / 120);
+        const nextSpan = Math.max(minSpan, startSpan / ratio);
+        const anchorFrac = Math.max(0, Math.min(1, pinch.midX / pinch.width));
+        const anchorLogical = pinch.from + startSpan * anchorFrac;
+        const panShift = ((pinch.midX - midX) / pinch.width) * nextSpan;
+        const nextFrom = anchorLogical - nextSpan * anchorFrac + panShift;
+        chart.timeScale().setVisibleLogicalRange({
+          from: nextFrom,
+          to: nextFrom + nextSpan,
+        });
       }
-      if (
-        touchState &&
-        !touchState.moved &&
-        touchState.wasPinned &&
-        touchState.prevX != null
-      ) {
-        const localX = touchState.startX - el.getBoundingClientRect().left;
-        if (Math.abs(localX - touchState.prevX) < 18) {
-          hideTip(true);
-        }
+      if (event.cancelable) event.preventDefault();
+      event.stopPropagation();
+    };
+
+    const onTouchEndCapture = (event: TouchEvent) => {
+      if (pinch && event.touches.length < 2) {
+        pinch = null;
+        lastPinchEndAt = Date.now();
       }
-      touchState = null;
+    };
+
+    const onMouseMove = () => {
+      if (Date.now() - lastTouchAtRef.current > 500) {
+        isTouchInteractionRef.current = false;
+      }
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || event.button !== 0) return;
+      isTouchInteractionRef.current = false;
+      setDragging(true);
+      const endDrag = () => {
+        setDragging(false);
+        window.removeEventListener("pointerup", endDrag);
+        window.removeEventListener("pointercancel", endDrag);
+      };
+      window.addEventListener("pointerup", endDrag);
+      window.addEventListener("pointercancel", endDrag);
     };
 
     const onDocumentPointerDown = (event: PointerEvent) => {
@@ -316,14 +539,32 @@ export function OverlayChart({
       hideTip(true);
     };
 
-    el.addEventListener("touchstart", onTouchStart, { passive: true });
-    el.addEventListener("touchmove", onTouchMove, { passive: false });
-    el.addEventListener("touchend", onTouchEnd, { passive: true });
-    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    const preventSafariGesture = (event: Event) => {
+      if (event.cancelable) event.preventDefault();
+    };
+
+    const preventOuterWheel = (event: WheelEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+
+    el.addEventListener("touchstart", onTouchStartCapture, { passive: false, capture: true });
+    el.addEventListener("touchmove", onTouchMoveCapture, { passive: false, capture: true });
+    el.addEventListener("touchend", onTouchEndCapture, { passive: true, capture: true });
+    el.addEventListener("touchcancel", onTouchEndCapture, { passive: true, capture: true });
+    el.addEventListener("mousemove", onMouseMove, { passive: true });
+    el.addEventListener("pointerdown", onPointerDown);
+    el.addEventListener("dblclick", onResetAll);
+    el.addEventListener("gesturestart", preventSafariGesture, { passive: false });
+    el.addEventListener("gesturechange", preventSafariGesture, { passive: false });
+    wrapper.addEventListener("wheel", preventOuterWheel, { passive: false });
     document.addEventListener("pointerdown", onDocumentPointerDown);
 
     chart.subscribeCrosshairMove(onCrosshair);
-    chart.timeScale().subscribeVisibleTimeRangeChange(onRange);
+    chart.subscribeClick(onClick);
+    chart.subscribeDblClick(onResetAll);
+    chart.timeScale().subscribeVisibleTimeRangeChange(onVisibleTimeRange);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleLogicalRange);
+
     const observer = new ResizeObserver(() => {
       chart.applyOptions({
         width: el.clientWidth,
@@ -335,16 +576,29 @@ export function OverlayChart({
     observer.observe(el);
 
     return () => {
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(tagFrame);
+      cancelAnimationFrame(rangeFrame);
+      cancelAnimationFrame(programmaticFrameRef.current);
       placeTagsRef.current = () => {};
-      el.removeEventListener("touchstart", onTouchStart);
-      el.removeEventListener("touchmove", onTouchMove);
-      el.removeEventListener("touchend", onTouchEnd);
-      el.removeEventListener("touchcancel", onTouchEnd);
+      applyPresetRef.current = () => {};
+      restoreViewRef.current = () => {};
+      el.removeEventListener("touchstart", onTouchStartCapture, true);
+      el.removeEventListener("touchmove", onTouchMoveCapture, true);
+      el.removeEventListener("touchend", onTouchEndCapture, true);
+      el.removeEventListener("touchcancel", onTouchEndCapture, true);
+      el.removeEventListener("mousemove", onMouseMove);
+      el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("dblclick", onResetAll);
+      el.removeEventListener("gesturestart", preventSafariGesture);
+      el.removeEventListener("gesturechange", preventSafariGesture);
+      wrapper.removeEventListener("wheel", preventOuterWheel);
       document.removeEventListener("pointerdown", onDocumentPointerDown);
       observer.disconnect();
       chart.unsubscribeCrosshairMove(onCrosshair);
-      chart.timeScale().unsubscribeVisibleTimeRangeChange(onRange);
+      chart.unsubscribeClick(onClick);
+      chart.unsubscribeDblClick(onResetAll);
+      chart.timeScale().unsubscribeVisibleTimeRangeChange(onVisibleTimeRange);
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleLogicalRange);
       chart.remove();
       chartRef.current = null;
       seriesRef.current = [];
@@ -368,14 +622,22 @@ export function OverlayChart({
 
     if (span) {
       const frame = chart.addSeries(LineSeries, {
-        visible: false,
+        color: "rgba(0, 0, 0, 0)",
+        lineVisible: false,
+        pointMarkersVisible: false,
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
         priceScaleId: "right",
+        autoscaleInfoProvider: () => ({
+          priceRange: { minValue: 0, maxValue: 100 },
+        }),
       });
       try {
-        frame.setData([{ time: span.from as Time }, { time: span.to as Time }]);
+        frame.setData([
+          { time: span.from as Time, value: 0 },
+          { time: span.to as Time, value: 100 },
+        ]);
       } catch (error) {
         console.error(error);
       }
@@ -384,7 +646,32 @@ export function OverlayChart({
 
     for (const line of lines) {
       const focused = focusRef.current;
+      const priceScaleId = line.slug;
       const drawn: DrawnLine = { slug: line.slug, solid: null, held: null };
+      const autoscaleInfoProvider = (
+        baseImplementation: () => AutoscaleInfo | null
+      ): AutoscaleInfo | null => {
+        const base = baseImplementation();
+        const visible = chart.timeScale().getVisibleRange();
+        const from = chartDay(visible?.from);
+        const to = chartDay(visible?.to);
+        if (!from || !to) return base;
+        const leftVal = interpolatedValueOn(line.points, line.held, from);
+        const rightVal = interpolatedValueOn(line.points, line.held, to);
+        let min = base?.priceRange?.minValue ?? Infinity;
+        let max = base?.priceRange?.maxValue ?? -Infinity;
+        if (leftVal != null) {
+          if (leftVal < min) min = leftVal;
+          if (leftVal > max) max = leftVal;
+        }
+        if (rightVal != null) {
+          if (rightVal < min) min = rightVal;
+          if (rightVal > max) max = rightVal;
+        }
+        if (!Number.isFinite(min) || !Number.isFinite(max)) return base;
+        return { priceRange: { minValue: min, maxValue: max } };
+      };
+
       if (line.points.length >= 2) {
         drawn.solid = chart.addSeries(LineSeries, {
           color: lineColor(line, focused),
@@ -392,7 +679,9 @@ export function OverlayChart({
           priceLineVisible: false,
           lastValueVisible: false,
           crosshairMarkerVisible: line.slug === focused,
-          priceScaleId: "right",
+          priceScaleId,
+          priceFormat: PRICE_FORMAT,
+          autoscaleInfoProvider,
         });
         setLine(drawn.solid, line.points);
       }
@@ -404,20 +693,23 @@ export function OverlayChart({
           priceLineVisible: false,
           lastValueVisible: false,
           crosshairMarkerVisible: false,
-          priceScaleId: "right",
+          priceScaleId,
+          priceFormat: PRICE_FORMAT,
+          autoscaleInfoProvider: drawn.solid ? () => null : autoscaleInfoProvider,
         });
         setLine(drawn.held, line.held);
       }
       seriesRef.current.push(drawn);
     }
 
-    try {
-      chart.timeScale().fitContent();
-    } catch (error) {
-      console.error(error);
-    }
-    placeTagsRef.current();
+    restoreViewRef.current();
   }, [dataKey, lines, span, spanKey, stackKey]);
+
+  useLayoutEffect(() => {
+    if (lastAppliedNonceRef.current === rangeCommand.nonce) return;
+    lastAppliedNonceRef.current = rangeCommand.nonce;
+    applyPresetRef.current(rangeCommand.range);
+  }, [rangeCommand.nonce, rangeCommand.range]);
 
   useLayoutEffect(() => {
     lines.forEach((line, index) => {
@@ -459,10 +751,12 @@ export function OverlayChart({
   const label = lines.map((line) => line.name).join(", ");
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
+    <div ref={wrapperRef} className="relative h-full w-full overflow-hidden overscroll-none">
       <div
         ref={containerRef}
-        className="h-full w-full touch-none select-none"
+        className={`h-full w-full touch-none select-none overscroll-none ${
+          dragging ? "cursor-grabbing" : "cursor-crosshair"
+        }`}
         role="img"
         aria-label={label ? `Overlaid ${label}` : "Overlay"}
       />
@@ -473,6 +767,7 @@ export function OverlayChart({
         {tags.map((tag) => (
           <li
             key={tag.slug}
+            data-edge-tag={tag.slug}
             style={{ top: tag.y, background: tag.color }}
             className={`absolute right-0 -translate-y-1/2 whitespace-nowrap rounded-sm px-1 font-mono text-[9px] font-semibold leading-[13px] tabular-nums text-[#070b10] sm:text-[10px] sm:leading-[14px] ${
               tag.slug === focus || tag.slug === "buffett"
@@ -577,27 +872,15 @@ function resolveDayAtX(
 
 function syncCrosshair(
   chart: IChartApi,
+  anchor: ISeriesApi<"Line"> | null,
   drawn: DrawnLine[],
-  lines: OverlayEntry[],
-  focus: ReceiptSlug,
   day: string
 ) {
-  const index = lines.findIndex((line) => line.slug === focus);
-  const targetIndex = index >= 0 ? index : lines.length - 1;
-  const targetLine = lines[targetIndex];
-  const targetDrawn = drawn[targetIndex];
-  const seriesApi = targetDrawn?.solid ?? targetDrawn?.held;
-  if (!targetLine || !seriesApi) return;
-  let value = 50;
-  const pts = targetLine.points;
-  for (let i = pts.length - 1; i >= 0; i--) {
-    if (pts[i].date.slice(0, 10) <= day) {
-      value = pts[i].value;
-      break;
-    }
-  }
+  const seriesApi =
+    anchor ?? drawn.find((entry) => entry.solid || entry.held)?.solid ?? drawn[0]?.held;
+  if (!seriesApi) return;
   try {
-    chart.setCrosshairPosition(value, day as Time, seriesApi);
+    chart.setCrosshairPosition(50, day as Time, seriesApi);
   } catch {
     /* ignore */
   }
@@ -647,21 +930,26 @@ function buildTip(
   return { day, label: stickerDate(day), left, top, width, twoCol, touch, rows };
 }
 
-/** Last real print per line, pinned at the right edge where its line ends. */
-function edgeTags(lines: OverlayEntry[], drawn: DrawnLine[], height: number): EdgeTag[] {
-  if (height < 40) return [];
+/** Real print per active line pinned at the right edge of the visible window. */
+function edgeTags(
+  lines: OverlayEntry[],
+  drawn: DrawnLine[],
+  height: number,
+  edgeDay: string | null
+): EdgeTag[] {
+  if (height < 40 || !edgeDay) return [];
   const tags: EdgeTag[] = [];
   lines.forEach((line, index) => {
     const series = drawn[index];
-    const last = line.points.at(-1);
-    const real = line.actual.at(-1);
-    if (!series || series.slug !== line.slug || !last || !real) return;
-    const y = (series.solid ?? series.held)?.priceToCoordinate(last.value);
+    if (!series || series.slug !== line.slug) return;
+    const reading = edgeReadingAt(line, edgeDay);
+    if (!reading) return;
+    const y = (series.solid ?? series.held)?.priceToCoordinate(reading.drawValue);
     if (y == null || !Number.isFinite(y)) return;
     tags.push({
       slug: line.slug,
       color: line.color,
-      value: stickerNumber(receiptBySlug(line.slug).metric, real.value),
+      value: reading.label,
       y,
     });
   });
