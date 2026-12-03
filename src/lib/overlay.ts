@@ -42,6 +42,38 @@ export interface OverlaySpan {
   to: string;
 }
 
+/** Historical event marker: Berkshire Hathaway announcement of Warren Buffett's death. */
+export const BUFFETT_DEATH_DATE = "2026-12-01";
+export const BUFFETT_DEATH_LABEL = "Buffett died";
+
+export interface MarkerLayout {
+  lineX: number;
+  labelLeft: number;
+  alignRight: boolean;
+}
+
+/**
+ * Compute pixel placement for a vertical date marker and its floating label.
+ * Returns null when the marker coordinate is outside the visible plot width.
+ */
+export function resolveMarkerLayout(
+  x: number | null,
+  plotWidth: number,
+  labelWidth = 92
+): MarkerLayout | null {
+  if (x == null || !Number.isFinite(x) || plotWidth <= 0) return null;
+  if (x < -1 || x > plotWidth + 1) return null;
+  const lineX = Math.max(1, Math.min(plotWidth - 1, x));
+  const gap = 6;
+  const pad = 6;
+  const fitsRight = lineX + gap + labelWidth <= plotWidth - pad;
+  if (fitsRight && lineX < plotWidth * 0.65) {
+    return { lineX, labelLeft: lineX + gap, alignRight: false };
+  }
+  const rightEdge = Math.max(pad + labelWidth, Math.min(plotWidth - pad, lineX - gap));
+  return { lineX, labelLeft: rightEdge - labelWidth, alignRight: true };
+}
+
 const MIN_PAIRS = 3;
 /** Fear prints daily; the drawn line is its trailing mean so the overlay reads. */
 const FEAR_SMOOTH_DAYS = 30;
@@ -187,9 +219,21 @@ export function formatCorrelation(value: number | null): string {
   return clamped.toFixed(2);
 }
 
+function dayEpochMs(day: string): number {
+  if (day.length >= 10 && day[4] === "-" && day[7] === "-") {
+    const y = Number(day.slice(0, 4));
+    const m = Number(day.slice(5, 7));
+    const d = Number(day.slice(8, 10));
+    if (Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(d)) {
+      return Date.UTC(y, m - 1, d);
+    }
+  }
+  return Date.parse(`${day}T00:00:00Z`);
+}
+
 function daysBetween(earlier: string, later: string): number {
-  const start = Date.parse(`${earlier}T00:00:00Z`);
-  const end = Date.parse(`${later}T00:00:00Z`);
+  const start = dayEpochMs(earlier);
+  const end = dayEpochMs(later);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return Number.POSITIVE_INFINITY;
   return Math.round((end - start) / 86_400_000);
 }

@@ -61,20 +61,23 @@ export default async function Page() {
   const word = buffettWord(reading);
 
   const footer = (
-    <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-t border-[var(--wr-border)] px-3 py-1 font-mono text-[9px] leading-tight text-[var(--wr-dim)] sm:gap-x-4 sm:px-6 sm:py-1.5 sm:text-[10px] short:flex-nowrap short:gap-x-2 short:px-4 short:py-0.5 short:text-[8.5px]">
-      <p className="truncate">
-        <Link href={buffettPage.path} className="hover:text-[var(--wr-fg)]">
+    <footer className="flex shrink-0 flex-nowrap items-center justify-between gap-x-3 border-t border-[var(--wr-border)] px-3 py-1 font-mono text-[10px] leading-tight text-[var(--wr-dim)] sm:flex-wrap sm:gap-x-4 sm:gap-y-0.5 sm:px-6 sm:py-1.5 short:flex-nowrap short:gap-x-2 short:px-4 short:py-0.5 short:text-[8.5px]">
+      <p className="shrink-0 truncate">
+        <Link href={buffettPage.path} className="inline-block py-1 hover:text-[var(--wr-fg)] sm:py-0">
           Buffett Indicator
         </Link>{" "}
         {displayNumber("buffett_indicator", now?.value)} on{" "}
         <time dateTime={now?.date}>{formatDay(now?.date ?? null)}</time>
         {word ? `. ${word}.` : "."}
       </p>
-      <nav aria-label="Receipts" className="min-w-0 shrink-0">
-        <ul className="flex flex-wrap gap-x-2.5 sm:gap-x-3 short:flex-nowrap short:gap-x-2">
+      <nav aria-label="Receipts" className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <ul className="flex flex-nowrap gap-x-3 whitespace-nowrap sm:flex-wrap short:flex-nowrap short:gap-x-2">
           {METRIC_PAGES.slice(1).map((page) => (
             <li key={page.slug}>
-              <Link href={page.path} className="hover:text-[var(--wr-fg)]">
+              <Link
+                href={page.path}
+                className="inline-block touch-manipulation py-1 hover:text-[var(--wr-fg)] sm:py-0"
+              >
                 {page.name}
               </Link>
             </li>

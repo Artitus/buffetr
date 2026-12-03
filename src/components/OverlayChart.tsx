@@ -16,12 +16,15 @@ import {
   type Time,
 } from "lightweight-charts";
 import {
+  BUFFETT_DEATH_DATE,
+  BUFFETT_DEATH_LABEL,
   chartDay,
   edgeReadingAt,
   hoverReadings,
   interpolatedValueOn,
   matchPresetRange,
   presetSpan,
+  resolveMarkerLayout,
   selectionDelta,
   stickerDate,
   type HoverReading,
@@ -43,8 +46,10 @@ interface EdgeTag {
 const TAG_GAP = 16;
 const CLICK_HIT_RADIUS_PX = 14;
 const DRAG_SELECT_THRESHOLD_PX = 10;
-const TOUCH_SCRUB_THRESHOLD_PX = 8;
+const TOUCH_MOVE_THRESHOLD_PX = 8;
 const TOUCH_LONG_PRESS_MS = 380;
+const TOUCH_MOUSE_GUARD_MS = 800;
+const RANGE_THROTTLE_MS = 120;
 const HINT_STORAGE_KEY = "buffetr:chart-drag-hint-v1";
 const hintListeners = new Set<() => void>();
 
@@ -149,6 +154,9 @@ export function OverlayChart({
   const containerRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const hintRef = useRef<HTMLDivElement>(null);
+  const mobileHintRef = useRef<HTMLDivElement>(null);
+  const markerLineRef = useRef<HTMLDivElement>(null);
+  const markerLabelRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<DrawnLine[]>([]);
   const spanSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -183,8 +191,10 @@ export function OverlayChart({
   const [hoveringLine, setHoveringLine] = useState(false);
   const showHint = useSyncExternalStore(subscribeHint, readHintVisible, readHintServer);
   const placeTagsRef = useRef<() => void>(() => {});
+  const placeMarkerRef = useRef<() => void>(() => {});
   const applyPresetRef = useRef<(range: RangeWord) => void>(() => {});
   const restoreViewRef = useRef<() => void>(() => {});
+  const hideTipRef = useRef<(clearCrosshair?: boolean) => void>(() => {});
 
   const stackKey = lines.map((line) => line.slug).join(",");
   const dataKey = lines
@@ -296,6 +306,8 @@ export function OverlayChart({
     chartRef.current = chart;
     let tagFrame = 0;
     let rangeFrame = 0;
+    let rangeThrottleTimer: number | null = null;
+    let lastRangeEmitAt = 0;
 
     const reportHoverFocus = (next: ReceiptSlug | null) => {
       const safe = next && !hiddenRef.current.has(next) ? next : null;
@@ -304,13 +316,65 @@ export function OverlayChart({
       onHoverFocusChangeRef.current?.(safe);
     };
 
+    const placeMarkerNow = () => {
+      const lineEl = markerLineRef.current;
+      const labelEl = markerLabelRef.current;
+      if (!lineEl || !labelEl) return;
+      const width = el.clientWidth;
+      const plotHeight = Math.max(0, el.clientHeight - chart.timeScale().height());
+      const spanBounds = spanRef.current;
+      if (
+        width <= 0 ||
+        plotHeight <= 0 ||
+        (spanBounds &&
+          (BUFFETT_DEATH_DATE < spanBounds.from || BUFFETT_DEATH_DATE > spanBounds.to))
+      ) {
+        lineEl.style.display = "none";
+        labelEl.style.display = "none";
+        lineEl.dataset.visible = "false";
+        return;
+      }
+
+      const x = resolveDateX(chart, BUFFETT_DEATH_DATE, width);
+      const measuredLabelWidth = labelEl.offsetWidth > 0 ? labelEl.offsetWidth : 88;
+      const layout = resolveMarkerLayout(x, width, measuredLabelWidth);
+      if (!layout) {
+        lineEl.style.display = "none";
+        labelEl.style.display = "none";
+        lineEl.dataset.visible = "false";
+        return;
+      }
+
+      lineEl.style.display = "block";
+      lineEl.style.height = `${plotHeight}px`;
+      lineEl.style.transform = `translate3d(${layout.lineX}px, 0, 0)`;
+      lineEl.dataset.visible = "true";
+      lineEl.dataset.eventX = String(Math.round(layout.lineX));
+
+      labelEl.style.display = "block";
+      const actualWidth = labelEl.offsetWidth > 0 ? labelEl.offsetWidth : measuredLabelWidth;
+      const finalLayout =
+        actualWidth !== measuredLabelWidth
+          ? (resolveMarkerLayout(x, width, actualWidth) ?? layout)
+          : layout;
+      labelEl.style.transform = `translate3d(${Math.round(finalLayout.labelLeft)}px, 0, 0)`;
+      labelEl.dataset.align = finalLayout.alignRight ? "left" : "right";
+    };
+
+    placeMarkerRef.current = placeMarkerNow;
+
     const placeTagsNow = () => {
       const plotHeight = el.clientHeight - chart.timeScale().height();
       const visible = chart.timeScale().getVisibleRange();
       const edgeDay = chartDay(visible?.to) ?? spanRef.current?.to ?? null;
-      setTags(
-        edgeTags(linesRef.current, seriesRef.current, hiddenRef.current, plotHeight, edgeDay)
+      const next = edgeTags(
+        linesRef.current,
+        seriesRef.current,
+        hiddenRef.current,
+        plotHeight,
+        edgeDay
       );
+      setTags((prev) => (sameEdgeTags(prev, next) ? prev : next));
     };
 
     placeTagsRef.current = () => {
@@ -335,6 +399,7 @@ export function OverlayChart({
         }
       }
     };
+    hideTipRef.current = hideTip;
 
     const markProgrammatic = () => {
       programmaticRef.current = true;
@@ -371,6 +436,7 @@ export function OverlayChart({
           /* ignore */
         }
       }
+      placeMarkerNow();
       placeTagsRef.current();
     };
 
@@ -484,7 +550,8 @@ export function OverlayChart({
     const onCrosshair = (param: MouseEventParams) => {
       if (mouseSelecting || isPanningMouse) return;
       const isRecentTouch =
-        isTouchInteractionRef.current || Date.now() - lastTouchAtRef.current < 500;
+        isTouchInteractionRef.current ||
+        Date.now() - lastTouchAtRef.current < TOUCH_MOUSE_GUARD_MS;
       if (isRecentTouch) return;
       const day = chartDay(param.time);
       const point = param.point;
@@ -551,28 +618,52 @@ export function OverlayChart({
       applyPresetRef.current("ALL");
     };
 
+    const flushVisibleWindow = () => {
+      if (rangeThrottleTimer != null) {
+        window.clearTimeout(rangeThrottleTimer);
+        rangeThrottleTimer = null;
+      }
+      cancelAnimationFrame(rangeFrame);
+      const visible = chart.timeScale().getVisibleRange();
+      const from = chartDay(visible?.from);
+      const to = chartDay(visible?.to);
+      if (!from || !to) return;
+      const nextWindow: OverlaySpan = { from, to };
+      const matched = matchPresetRange(nextWindow, spanRef.current);
+      if (!programmaticRef.current) {
+        savedViewRef.current =
+          matched === "ALL"
+            ? { mode: "preset", range: "ALL" }
+            : { mode: "custom", window: nextWindow };
+      }
+      lastRangeEmitAt = Date.now();
+      emitVisibleWindow(matched === "ALL" ? null : nextWindow);
+    };
+
     const onVisibleTimeRange = () => {
       hideTip();
+      placeMarkerNow();
       placeTagsRef.current();
-      cancelAnimationFrame(rangeFrame);
-      rangeFrame = requestAnimationFrame(() => {
-        const visible = chart.timeScale().getVisibleRange();
-        const from = chartDay(visible?.from);
-        const to = chartDay(visible?.to);
-        if (!from || !to) return;
-        const window: OverlaySpan = { from, to };
-        const matched = matchPresetRange(window, spanRef.current);
-        if (!programmaticRef.current) {
-          savedViewRef.current =
-            matched === "ALL"
-              ? { mode: "preset", range: "ALL" }
-              : { mode: "custom", window };
+      const activeGesture =
+        pinch != null || touchGesture?.mode === "pan" || isPanningMouse;
+      if (activeGesture) {
+        const elapsed = Date.now() - lastRangeEmitAt;
+        if (elapsed >= RANGE_THROTTLE_MS) {
+          flushVisibleWindow();
+        } else if (rangeThrottleTimer == null) {
+          rangeThrottleTimer = window.setTimeout(
+            flushVisibleWindow,
+            RANGE_THROTTLE_MS - elapsed
+          );
         }
-        emitVisibleWindow(matched === "ALL" ? null : window);
-      });
+        return;
+      }
+      cancelAnimationFrame(rangeFrame);
+      rangeFrame = requestAnimationFrame(flushVisibleWindow);
     };
 
     const onVisibleLogicalRange = () => {
+      placeMarkerNow();
       placeTagsRef.current();
     };
 
@@ -582,15 +673,20 @@ export function OverlayChart({
       from: number;
       to: number;
       width: number;
+      left: number;
     } | null = null;
     let lastPinchEndAt = 0;
 
     interface TouchGesture {
-      mode: "pending" | "scrub" | "select";
+      mode: "pending" | "pan" | "scroll" | "select";
       startX: number;
       startY: number;
       curX: number;
       curY: number;
+      panOriginX: number;
+      startFrom: number;
+      startTo: number;
+      rect: DOMRect;
       timer: number | null;
       wasPinned: boolean;
     }
@@ -620,11 +716,18 @@ export function OverlayChart({
         from: logical.from,
         to: logical.to,
         width: Math.max(1, rect.width),
+        left: rect.left,
       };
     };
 
+    const isHintTarget = (target: EventTarget | null) =>
+      target instanceof Node &&
+      Boolean(
+        hintRef.current?.contains(target) || mobileHintRef.current?.contains(target)
+      );
+
     const onTouchStartCapture = (event: TouchEvent) => {
-      if (hintRef.current && event.target instanceof Node && hintRef.current.contains(event.target)) {
+      if (isHintTarget(event.target)) {
         return;
       }
       lastTouchAtRef.current = Date.now();
@@ -633,22 +736,29 @@ export function OverlayChart({
         cancelTouchGesture();
         hideTip(true);
         beginPinch(event.touches);
+        markHintSeen();
         if (event.cancelable) event.preventDefault();
         event.stopPropagation();
         return;
       }
       if (event.touches.length === 1) {
+        event.stopPropagation();
         cancelTouchGesture();
         const t = event.touches[0];
         const rect = el.getBoundingClientRect();
         const localX = Math.max(0, Math.min(rect.width - 1, t.clientX - rect.left));
         const localY = Math.max(0, Math.min(rect.height - 1, t.clientY - rect.top));
+        const logical = chart.timeScale().getVisibleLogicalRange();
         const gesture: TouchGesture = {
           mode: "pending",
           startX: localX,
           startY: localY,
           curX: localX,
           curY: localY,
+          panOriginX: localX,
+          startFrom: logical?.from ?? 0,
+          startTo: logical?.to ?? 0,
+          rect,
           timer: null,
           wasPinned: touchPinnedRef.current,
         };
@@ -666,7 +776,7 @@ export function OverlayChart({
             makeSelectionOverlay(
               gesture.startX,
               gesture.curX,
-              el.getBoundingClientRect(),
+              gesture.rect,
               "Drag to zoom",
               true
             )
@@ -677,6 +787,7 @@ export function OverlayChart({
     };
 
     const onTouchMoveCapture = (event: TouchEvent) => {
+      lastTouchAtRef.current = Date.now();
       if (event.touches.length === 2) {
         cancelTouchGesture();
         if (!pinch) beginPinch(event.touches);
@@ -686,8 +797,7 @@ export function OverlayChart({
             event.touches[1].clientY - event.touches[0].clientY
           );
           const ratio = Math.max(0.05, Math.min(20, dist / pinch.dist));
-          const rect = el.getBoundingClientRect();
-          const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2 - rect.left;
+          const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2 - pinch.left;
           const startSpan = pinch.to - pinch.from;
           const minSpan = Math.max(8, pinch.width / 120);
           const nextSpan = Math.max(minSpan, startSpan / ratio);
@@ -705,51 +815,106 @@ export function OverlayChart({
         return;
       }
       if (event.touches.length === 1 && touchGesture) {
-        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+        if (touchGesture.mode === "scroll") return;
         const t = event.touches[0];
-        const rect = el.getBoundingClientRect();
+        const rect = touchGesture.rect;
         const localX = Math.max(0, Math.min(rect.width - 1, t.clientX - rect.left));
         const localY = Math.max(0, Math.min(rect.height - 1, t.clientY - rect.top));
         touchGesture.curX = localX;
         touchGesture.curY = localY;
 
         if (touchGesture.mode === "pending") {
-          const moved = Math.hypot(
-            localX - touchGesture.startX,
-            localY - touchGesture.startY
-          );
-          if (moved >= TOUCH_SCRUB_THRESHOLD_PX) {
+          if (!event.cancelable) {
             if (touchGesture.timer != null) {
               window.clearTimeout(touchGesture.timer);
               touchGesture.timer = null;
             }
-            touchGesture.mode = "scrub";
+            touchGesture.mode = "scroll";
+            return;
+          }
+          const dx = localX - touchGesture.startX;
+          const dy = localY - touchGesture.startY;
+          if (Math.hypot(dx, dy) >= TOUCH_MOVE_THRESHOLD_PX) {
+            if (touchGesture.timer != null) {
+              window.clearTimeout(touchGesture.timer);
+              touchGesture.timer = null;
+            }
+            if (Math.abs(dy) > Math.abs(dx) * 1.25) {
+              touchGesture.mode = "scroll";
+              return;
+            }
+            touchGesture.mode = "pan";
+            hideTip(true);
+            markHintSeen();
+            const liveLogical = chart.timeScale().getVisibleLogicalRange();
+            if (liveLogical) {
+              touchGesture.startFrom = liveLogical.from;
+              touchGesture.startTo = liveLogical.to;
+              touchGesture.panOriginX = touchGesture.startX;
+            }
           }
         }
 
-        if (touchGesture.mode === "scrub") {
-          showTouchTip(rect.left + localX, rect.top + localY);
+        if (touchGesture.mode === "pan") {
+          if (event.cancelable) event.preventDefault();
+          event.stopPropagation();
+          const span = touchGesture.startTo - touchGesture.startFrom;
+          if (span > 0) {
+            const width = Math.max(1, rect.width);
+            const deltaLogical =
+              -((localX - touchGesture.panOriginX) / width) * span;
+            const targetFrom = touchGesture.startFrom + deltaLogical;
+            const targetTo = touchGesture.startTo + deltaLogical;
+            chart.timeScale().setVisibleLogicalRange({
+              from: targetFrom,
+              to: targetTo,
+            });
+            // Re-anchor when clamped at left/right history edges so reversing
+            // direction pans back immediately without a dead zone.
+            const actual = chart.timeScale().getVisibleLogicalRange();
+            if (actual && Math.abs(actual.from - targetFrom) > 0.05) {
+              touchGesture.panOriginX = localX;
+              touchGesture.startFrom = actual.from;
+              touchGesture.startTo = actual.to;
+            }
+          }
         } else if (touchGesture.mode === "select") {
-          setSelection(makeSelectionOverlay(touchGesture.startX, localX, rect, undefined, true));
+          if (event.cancelable) event.preventDefault();
+          event.stopPropagation();
+          setSelection(
+            makeSelectionOverlay(touchGesture.startX, localX, rect, undefined, true)
+          );
         }
       }
     };
 
     const onTouchEndCapture = (event: TouchEvent) => {
+      lastTouchAtRef.current = Date.now();
       if (pinch && event.touches.length < 2) {
+        event.stopPropagation();
         pinch = null;
         lastPinchEndAt = Date.now();
+        flushVisibleWindow();
         return;
       }
       if (!touchGesture || event.touches.length > 0) return;
+      event.stopPropagation();
       const finished = touchGesture;
       touchGesture = null;
       if (finished.timer != null) window.clearTimeout(finished.timer);
+      if (finished.mode === "pan") {
+        flushVisibleWindow();
+        return;
+      }
+      if (finished.mode === "scroll") {
+        return;
+      }
       if (Date.now() - lastPinchEndAt < 250) {
         setSelection(null);
         return;
       }
-      const rect = el.getBoundingClientRect();
+      const rect = finished.rect;
       if (finished.mode === "select") {
         setSelection(null);
         if (Math.abs(finished.curX - finished.startX) >= 12) {
@@ -757,13 +922,11 @@ export function OverlayChart({
           const toDay = resolveDayAtX(chart, finished.curX, rect.width, linesRef.current);
           if (fromDay && toDay && fromDay !== toDay) {
             zoomToSpan({ from: fromDay, to: toDay });
+            markHintSeen();
             return;
           }
         }
         showTouchTip(rect.left + finished.startX, rect.top + finished.startY);
-        return;
-      }
-      if (finished.mode === "scrub") {
         return;
       }
       const now = Date.now();
@@ -778,7 +941,11 @@ export function OverlayChart({
         return;
       }
       lastTap = { x: finished.startX, y: finished.startY, at: now };
-      if (finished.wasPinned) {
+      if (
+        finished.wasPinned &&
+        tipPointRef.current &&
+        Math.abs(finished.startX - tipPointRef.current.x) < 28
+      ) {
         hideTip(true);
       } else {
         showTouchTip(rect.left + finished.startX, rect.top + finished.startY);
@@ -786,12 +953,14 @@ export function OverlayChart({
     };
 
     const onTouchCancelCapture = () => {
+      const wasActive = pinch != null || touchGesture?.mode === "pan";
       pinch = null;
       cancelTouchGesture();
+      if (wasActive) flushVisibleWindow();
     };
 
     const onMouseMove = () => {
-      if (Date.now() - lastTouchAtRef.current > 500) {
+      if (Date.now() - lastTouchAtRef.current > TOUCH_MOUSE_GUARD_MS) {
         isTouchInteractionRef.current = false;
       }
     };
@@ -806,8 +975,8 @@ export function OverlayChart({
 
     const onMouseDownCapture = (event: MouseEvent) => {
       if (event.button !== 0) return;
-      if (Date.now() - lastTouchAtRef.current < 500) return;
-      if (hintRef.current && event.target instanceof Node && hintRef.current.contains(event.target)) {
+      if (Date.now() - lastTouchAtRef.current < TOUCH_MOUSE_GUARD_MS) return;
+      if (isHintTarget(event.target)) {
         return;
       }
       isTouchInteractionRef.current = false;
@@ -826,6 +995,7 @@ export function OverlayChart({
         const endPan = () => {
           isPanningMouse = false;
           setPanning(false);
+          flushVisibleWindow();
           window.removeEventListener("mouseup", endPan);
           window.removeEventListener("blur", endPan);
         };
@@ -990,6 +1160,7 @@ export function OverlayChart({
         height: el.clientHeight,
       });
       if (touchPinnedRef.current) hideTip(true);
+      placeMarkerNow();
       placeTagsRef.current();
     });
     observer.observe(el);
@@ -997,12 +1168,15 @@ export function OverlayChart({
     return () => {
       cleanupMouseDrag?.();
       cancelTouchGesture();
+      if (rangeThrottleTimer != null) window.clearTimeout(rangeThrottleTimer);
       cancelAnimationFrame(tagFrame);
       cancelAnimationFrame(rangeFrame);
       cancelAnimationFrame(programmaticFrameRef.current);
       placeTagsRef.current = () => {};
+      placeMarkerRef.current = () => {};
       applyPresetRef.current = () => {};
       restoreViewRef.current = () => {};
+      hideTipRef.current = () => {};
       el.removeEventListener("touchstart", onTouchStartCapture, true);
       el.removeEventListener("touchmove", onTouchMoveCapture, true);
       el.removeEventListener("touchend", onTouchEndCapture, true);
@@ -1058,10 +1232,17 @@ export function OverlayChart({
         }),
       });
       try {
-        frame.setData([
-          { time: span.from as Time, value: 0 },
-          { time: span.to as Time, value: 100 },
-        ]);
+        const frameDays = new Set<string>([span.from, span.to]);
+        if (span.from <= BUFFETT_DEATH_DATE && BUFFETT_DEATH_DATE <= span.to) {
+          frameDays.add(BUFFETT_DEATH_DATE);
+        }
+        const sortedDays = [...frameDays].sort();
+        frame.setData(
+          sortedDays.map((day, idx) => ({
+            time: day as Time,
+            value: sortedDays.length === 1 ? 50 : (idx / (sortedDays.length - 1)) * 100,
+          }))
+        );
       } catch (error) {
         console.error(error);
       }
@@ -1129,6 +1310,7 @@ export function OverlayChart({
     }
 
     restoreViewRef.current();
+    placeMarkerRef.current();
   }, [dataKey, lines, span, spanKey, stackKey]);
 
   useLayoutEffect(() => {
@@ -1192,10 +1374,27 @@ export function OverlayChart({
     <div ref={wrapperRef} className="relative h-full w-full overflow-hidden overscroll-none">
       <div
         ref={containerRef}
-        className={`h-full w-full touch-none select-none overscroll-none ${cursorClass}`}
+        className={`h-full w-full touch-pan-y select-none overscroll-none ${cursorClass}`}
         role="img"
         aria-label={label ? `Overlaid ${label}` : "Overlay"}
       />
+      <div
+        ref={markerLineRef}
+        aria-hidden
+        data-event-marker={BUFFETT_DEATH_DATE}
+        data-visible="false"
+        style={{ display: "none" }}
+        className="pointer-events-none absolute left-0 top-0 z-[4] w-0 border-l border-dashed border-[#e2e8f0]/60 will-change-transform"
+      />
+      <div
+        ref={markerLabelRef}
+        aria-label={`${BUFFETT_DEATH_LABEL} (${stickerDate(BUFFETT_DEATH_DATE)})`}
+        data-event-label={BUFFETT_DEATH_DATE}
+        style={{ display: "none" }}
+        className="pointer-events-none absolute left-0 top-1 z-[8] whitespace-nowrap rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-bg)]/90 px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--wr-fg)]/90 shadow-sm backdrop-blur-[2px] will-change-transform"
+      >
+        {BUFFETT_DEATH_LABEL}
+      </div>
       {selection ? (
         <>
           <div
@@ -1251,21 +1450,38 @@ export function OverlayChart({
         </>
       ) : null}
       {showHint && !selection ? (
-        <div
-          ref={hintRef}
-          data-chart-hint=""
-          className="pointer-events-auto absolute bottom-8 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded border border-[var(--wr-border-bright)]/70 bg-[var(--wr-bg)]/85 px-2.5 py-1 font-mono text-[11px] text-[var(--wr-muted)] backdrop-blur-[3px] sm:inline-flex"
-        >
-          <span>Drag to zoom · Shift/Space + drag to pan · Click a line to hide</span>
-          <button
-            type="button"
-            onClick={dismissHint}
-            aria-label="Dismiss chart hint"
-            className="px-0.5 text-[var(--wr-dim)] transition-colors hover:text-[var(--wr-fg)]"
+        <>
+          <div
+            ref={hintRef}
+            data-chart-hint=""
+            className="pointer-events-auto absolute bottom-8 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded border border-[var(--wr-border-bright)]/70 bg-[var(--wr-bg)]/85 px-2.5 py-1 font-mono text-[11px] text-[var(--wr-muted)] backdrop-blur-[3px] sm:inline-flex"
           >
-            ×
-          </button>
-        </div>
+            <span>Drag to zoom · Shift/Space + drag to pan · Click a line to hide</span>
+            <button
+              type="button"
+              onClick={dismissHint}
+              aria-label="Dismiss chart hint"
+              className="px-0.5 text-[var(--wr-dim)] transition-colors hover:text-[var(--wr-fg)]"
+            >
+              ×
+            </button>
+          </div>
+          <div
+            ref={mobileHintRef}
+            data-chart-mobile-hint=""
+            className="pointer-events-auto absolute bottom-7 left-1/2 z-10 inline-flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded border border-[var(--wr-border-bright)]/70 bg-[var(--wr-bg)]/85 px-2 py-0.5 font-mono text-[10px] text-[var(--wr-muted)] backdrop-blur-[3px] sm:hidden short:hidden"
+          >
+            <span className="truncate">Pinch zoom · Drag pan · Hold select</span>
+            <button
+              type="button"
+              onClick={dismissHint}
+              aria-label="Dismiss chart hint"
+              className="px-1 py-0.5 text-[var(--wr-dim)] transition-colors hover:text-[var(--wr-fg)]"
+            >
+              ×
+            </button>
+          </div>
+        </>
       ) : null}
       <ul
         aria-hidden
@@ -1311,9 +1527,21 @@ export function OverlayChart({
                 tip.touch ? "pointer-events-auto" : "pointer-events-none"
               }`}
             >
-              <p className="mb-1.5 text-[10px] tabular-nums text-[var(--wr-muted)]">
-                {tip.label}
-              </p>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="text-[10px] tabular-nums text-[var(--wr-muted)]">
+                  {tip.label}
+                </p>
+                {tip.touch ? (
+                  <button
+                    type="button"
+                    onClick={() => hideTipRef.current(true)}
+                    aria-label="Close readout"
+                    className="-mr-1 -mt-1 inline-flex size-5 touch-manipulation items-center justify-center rounded-sm text-xs leading-none text-[var(--wr-dim)] hover:text-[var(--wr-fg)]"
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
               <ul className={tip.twoCol ? "grid grid-cols-2 gap-x-3 gap-y-0.5" : "space-y-0.5"}>
                 {tip.rows.map((row) => {
                   const isFocused = row.slug === focus;
@@ -1360,6 +1588,40 @@ export function OverlayChart({
         : null}
     </div>
   );
+}
+
+function resolveDateX(
+  chart: IChartApi,
+  day: string,
+  width: number
+): number | null {
+  const direct = chart.timeScale().timeToCoordinate(day as Time);
+  if (direct != null && Number.isFinite(direct)) return direct;
+  const visible = chart.timeScale().getVisibleRange();
+  const from = chartDay(visible?.from);
+  const to = chartDay(visible?.to);
+  if (!from || !to || day < from || day > to) return null;
+  const fromMs = Date.parse(`${from}T00:00:00Z`);
+  const toMs = Date.parse(`${to}T00:00:00Z`);
+  const targetMs = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return null;
+  return ((targetMs - fromMs) / (toMs - fromMs)) * width;
+}
+
+function sameEdgeTags(a: EdgeTag[], b: EdgeTag[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].slug !== b[i].slug ||
+      a[i].value !== b[i].value ||
+      a[i].hidden !== b[i].hidden ||
+      a[i].color !== b[i].color ||
+      Math.abs(a[i].y - b[i].y) >= 0.5
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function resolveDayAtX(
@@ -1456,8 +1718,8 @@ function buildTip(
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const maxWidth = Math.max(168, vw - 16);
-  const twoCol = touch && rows.length > 4 && vw >= 420;
-  const width = Math.min(twoCol ? 316 : 204, maxWidth);
+  const twoCol = touch && rows.length > 4 && vw >= 340;
+  const width = Math.min(twoCol ? 324 : 204, maxWidth);
   const rowCount = twoCol ? Math.ceil(rows.length / 2) : rows.length;
   const height = 34 + rowCount * 17;
 

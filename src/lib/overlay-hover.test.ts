@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SeriesMap, SeriesPoint } from "./series";
 import {
+  BUFFETT_DEATH_DATE,
+  BUFFETT_DEATH_LABEL,
   buildOverlay,
   chartDay,
   edgeReadingAt,
@@ -12,6 +14,7 @@ import {
   legendForWindow,
   matchPresetRange,
   presetSpan,
+  resolveMarkerLayout,
   selectionDelta,
   stickerDate,
   trailingMean,
@@ -415,4 +418,35 @@ test("selectionDelta computes start-to-end date, % change, pp change for 10Y-2Y,
   assert.equal(fallback.seriesSlug, "btc");
   assert.equal(fallback.changeLabel, "+100%");
   assert.equal(fallback.direction, "up");
+});
+
+test("Buffett death event marker uses 2026-12-01 and flips label cleanly inside plot bounds", () => {
+  assert.equal(BUFFETT_DEATH_DATE, "2026-12-01");
+  assert.equal(BUFFETT_DEATH_LABEL, "Buffett died");
+
+  // Off-screen coordinates hide the marker
+  assert.equal(resolveMarkerLayout(null, 400), null);
+  assert.equal(resolveMarkerLayout(-20, 400), null);
+  assert.equal(resolveMarkerLayout(420, 400), null);
+  assert.equal(resolveMarkerLayout(100, 0), null);
+
+  // Near right edge (e.g. ALL / 1Y view): flips label left of the line and stays in bounds
+  const nearRight = resolveMarkerLayout(388, 390, 92);
+  assert.ok(nearRight);
+  assert.equal(nearRight.lineX, 388);
+  assert.equal(nearRight.alignRight, true);
+  assert.ok(nearRight.labelLeft >= 6);
+  assert.ok(nearRight.labelLeft + 92 <= 384);
+
+  // Near left / middle-left when zoomed: places label right of the line
+  const nearLeft = resolveMarkerLayout(120, 390, 92);
+  assert.ok(nearLeft);
+  assert.equal(nearLeft.lineX, 120);
+  assert.equal(nearLeft.alignRight, false);
+  assert.equal(nearLeft.labelLeft, 126);
+
+  // Right-edge boundary x === width clamps hairline inside canvas by 1px
+  const atEdge = resolveMarkerLayout(390, 390, 92);
+  assert.ok(atEdge);
+  assert.equal(atEdge.lineX, 389);
 });
