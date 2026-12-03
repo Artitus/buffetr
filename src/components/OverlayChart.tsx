@@ -25,13 +25,16 @@ import {
   matchPresetRange,
   presetSpan,
   resolveMarkerLayout,
+  resolvePeakCallouts,
   selectionDelta,
   stickerDate,
   type HoverReading,
   type OverlayEntry,
   type OverlaySpan,
+  type PeakCalloutLayout,
   type SelectionDelta,
 } from "@/lib/overlay";
+import { computeBuffettPeaks, type HistoricalPeak } from "@/lib/buffett-peaks";
 import type { RangeWord, ReceiptSlug } from "@/lib/verdict";
 
 interface EdgeTag {
@@ -185,6 +188,7 @@ export function OverlayChart({
   const lastNotifiedKeyRef = useRef<string>("ALL");
   const [tip, setTip] = useState<Tip | null>(null);
   const [tags, setTags] = useState<EdgeTag[]>([]);
+  const [peakCallouts, setPeakCallouts] = useState<PeakCalloutLayout[]>([]);
   const [selection, setSelection] = useState<SelectionOverlay | null>(null);
   const [panning, setPanning] = useState(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
@@ -364,6 +368,7 @@ export function OverlayChart({
     placeMarkerRef.current = placeMarkerNow;
 
     const placeTagsNow = () => {
+      const width = el.clientWidth;
       const plotHeight = el.clientHeight - chart.timeScale().height();
       const visible = chart.timeScale().getVisibleRange();
       const edgeDay = chartDay(visible?.to) ?? spanRef.current?.to ?? null;
@@ -375,6 +380,18 @@ export function OverlayChart({
         edgeDay
       );
       setTags((prev) => (sameEdgeTags(prev, next) ? prev : next));
+
+      const nextPeaks = computePeakCallouts(
+        chart,
+        linesRef.current,
+        seriesRef.current,
+        hiddenRef.current,
+        width,
+        plotHeight,
+        chartDay(visible?.from),
+        chartDay(visible?.to)
+      );
+      setPeakCallouts((prev) => (samePeakCallouts(prev, nextPeaks) ? prev : nextPeaks));
     };
 
     placeTagsRef.current = () => {
@@ -1395,6 +1412,30 @@ export function OverlayChart({
       >
         {BUFFETT_DEATH_LABEL}
       </div>
+      {peakCallouts.length > 0 ? (
+        <div
+          aria-hidden
+          data-peak-callouts=""
+          className={`pointer-events-none absolute inset-0 z-[7] transition-opacity duration-150 ${
+            hoverFocused && focus !== "buffett" ? "opacity-45" : "opacity-100"
+          }`}
+        >
+          {peakCallouts.map((peak) => (
+            <div key={peak.id} data-chart-peak={peak.id}>
+              <span
+                style={{ left: peak.dotX, top: peak.dotY }}
+                className="absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[#f1f5f9] bg-[#070b10] shadow-[0_0_8px_rgba(241,245,249,0.55)]"
+              />
+              <span
+                style={{ left: peak.labelLeft, top: peak.labelTop }}
+                className="absolute whitespace-nowrap rounded-sm border border-[var(--wr-border-bright)] bg-[#070b10]/92 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold leading-none tabular-nums text-[var(--wr-fg)] shadow-md backdrop-blur-[3px] sm:text-[10px]"
+              >
+                {peak.text}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {selection ? (
         <>
           <div
@@ -1622,6 +1663,75 @@ function sameEdgeTags(a: EdgeTag[], b: EdgeTag[]): boolean {
     }
   }
   return true;
+}
+
+function samePeakCallouts(a: PeakCalloutLayout[], b: PeakCalloutLayout[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].text !== b[i].text ||
+      a[i].dotX !== b[i].dotX ||
+      a[i].dotY !== b[i].dotY ||
+      a[i].labelLeft !== b[i].labelLeft ||
+      a[i].labelTop !== b[i].labelTop
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function computePeakCallouts(
+  chart: IChartApi,
+  lines: OverlayEntry[],
+  drawn: DrawnLine[],
+  hidden: ReadonlySet<ReceiptSlug>,
+  width: number,
+  plotHeight: number,
+  visibleFrom: string | null,
+  visibleTo: string | null
+): PeakCalloutLayout[] {
+  if (width <= 0 || plotHeight < 80 || hidden.has("buffett")) return [];
+  const buffettIndex = lines.findIndex((line) => line.slug === "buffett");
+  if (buffettIndex < 0) return [];
+  const buffettLine = lines[buffettIndex];
+  const buffettSeries = drawn[buffettIndex];
+  const seriesApi = buffettSeries?.solid ?? buffettSeries?.held;
+  if (!seriesApi) return [];
+
+  const computed = computeBuffettPeaks(buffettLine.actual);
+  const candidates: HistoricalPeak[] = [];
+  if (computed.dotCom) candidates.push(computed.dotCom);
+  if (computed.peak2021) candidates.push(computed.peak2021);
+  if (candidates.length === 0) return [];
+
+  const compact = width < 640;
+  const inputs = candidates
+    .filter((peak) => {
+      if (visibleFrom && peak.date < visibleFrom) return false;
+      if (visibleTo && peak.date > visibleTo) return false;
+      return true;
+    })
+    .map((peak) => {
+      const x = resolveDateX(chart, peak.date, width);
+      const drawValue = interpolatedValueOn(buffettLine.points, buffettLine.held, peak.date);
+      const y = drawValue == null ? null : seriesApi.priceToCoordinate(drawValue);
+      const text = compact
+        ? `${peak.shortLabel} ${peak.rounded}%`
+        : `${peak.label} ${peak.rounded}%`;
+      // Rough monospace pill width (charWidth ~6.2px + 12px horizontal padding)
+      const labelWidth = Math.round(text.length * (compact ? 6.0 : 6.4) + 14);
+      return {
+        id: peak.id,
+        text,
+        x,
+        y,
+        labelWidth,
+      };
+    });
+
+  return resolvePeakCallouts(inputs, width, plotHeight, compact);
 }
 
 function resolveDayAtX(

@@ -1,4 +1,5 @@
 import { unstable_cache } from "next/cache";
+import { computeBuffettPeaks, type BuffettPeaks } from "@/lib/buffett-peaks";
 import { loadFullHistory } from "@/lib/full-history";
 import { loadHistoricalSeed } from "@/lib/seed/load-historical";
 import { normalizeSeries, type SeriesPoint } from "@/lib/series";
@@ -14,6 +15,8 @@ export type Reading = {
   first: SeriesPoint | null;
   /** At most SPARK_POINTS, oldest first, always ending on `latest`. */
   spark: SeriesPoint[];
+  /** Dot-com and 2021 historical peak comparison (Buffett Indicator only). */
+  peaks?: BuffettPeaks | null;
 };
 
 const SPARK_POINTS = 240;
@@ -42,7 +45,9 @@ function summarize(metric: MetricType, points: SeriesPoint[]): Reading {
   const step = Math.max(1, Math.ceil(points.length / SPARK_POINTS));
   const spark = points.filter((_, i) => i % step === 0);
   if (latest && spark.at(-1) !== latest) spark.push(latest);
-  return { metric, latest, yearAgo, high, low, first: points[0] ?? null, spark };
+  const peaks =
+    metric === "buffett_indicator" ? computeBuffettPeaks(points) : null;
+  return { metric, latest, yearAgo, high, low, first: points[0] ?? null, spark, peaks };
 }
 
 async function seedReading(metric: MetricType): Promise<Reading> {
@@ -61,7 +66,7 @@ const cachedLive = unstable_cache(
     if (!points || points.length === 0) throw new Error(`no ${metric} read`);
     return summarize(metric, points);
   },
-  ["seo-reading-v1"],
+  ["seo-reading-v2"],
   { revalidate: REVALIDATE_S, tags: ["seo-reading"] }
 );
 

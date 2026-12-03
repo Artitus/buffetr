@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { PeakComparison } from "@/components/PeakComparison";
 import { PageShell } from "@/components/seo/PageShell";
 import { Sparkline } from "@/components/seo/Sparkline";
 import { buffettFaq } from "@/lib/seo/faq";
@@ -107,6 +108,18 @@ export default async function MetricPage({ params }: Props) {
             <p key={line}>{line}</p>
           ))}
         </div>
+
+        {isBuffett && reading.peaks ? (
+          <section className="mt-8" aria-labelledby="peaks">
+            <h2 id="peaks" className="sr-only">Historical peak comparison</h2>
+            <PeakComparison
+              peaks={reading.peaks}
+              accentColor={color}
+              verdictWord={verdict?.word ?? null}
+              variant="page"
+            />
+          </section>
+        ) : null}
 
         <section className="mt-8" aria-labelledby="history">
           <h2 id="history" className="font-mono text-xs uppercase tracking-[0.14em] text-[var(--wr-muted)]">

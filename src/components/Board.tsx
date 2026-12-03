@@ -828,6 +828,7 @@ export function Board({
         open={explainerOpen}
         accentColor={verdict?.color ?? "#d5dde8"}
         buffettValue={buffettValue}
+        buffettSeries={series.buffett_indicator}
         verdictWord={verdict?.word ?? null}
         onClose={closeExplainer}
       />
