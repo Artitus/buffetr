@@ -74,9 +74,9 @@ export function formatExplainerThesis(
     const past21 = rounded > p21.rounded;
     const pastDot = rounded > dot.rounded;
     if (past21 && pastDot) {
-      peakLine = `At ${rounded}%, stocks sit past dot-com (${dot.rounded}%) and 2021 (${p21.rounded}%).`;
+      peakLine = `At ${rounded}%, stocks are past dot-com (${dot.rounded}%) and 2021 (${p21.rounded}%).`;
     } else if (pastDot) {
-      peakLine = `At ${rounded}%, stocks sit past dot-com (${dot.rounded}%) and below 2021 (${p21.rounded}%).`;
+      peakLine = `At ${rounded}%, stocks are past dot-com (${dot.rounded}%) and below 2021 (${p21.rounded}%).`;
     } else {
       peakLine = `Dot-com peaked at ${dot.rounded}%, 2021 at ${p21.rounded}%. Currently ${rounded}%.`;
     }
@@ -86,7 +86,7 @@ export function formatExplainerThesis(
 
   return {
     readingPct: `${rounded}%`,
-    definitionLine: `US market cap ÷ GDP. At ${rounded}%, stocks equal ${years}× annual US output.`,
+    definitionLine: `US stock market cap divided by US GDP (${years}× annual output).`,
     peakLine,
   };
 }
