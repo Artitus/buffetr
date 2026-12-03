@@ -3,6 +3,7 @@
 import { track } from "@vercel/analytics";
 import {
   startTransition,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -51,9 +52,13 @@ import {
   RECEIPTS,
   arrowFor,
   copySentence,
+  parseHiddenSlugs,
   parseSlug,
   receiptBySlug,
+  serializeHiddenSlugs,
+  soloHiddenSlugs,
   stickerNumber,
+  toggleHiddenSlug,
   verdictFromBuffett,
   type RangeWord,
   type ReceiptSlug,
@@ -61,6 +66,7 @@ import {
 
 /** One hung public feed must not outlive this. The board does not wait on it. */
 const FETCH_TIMEOUT_MS = 20_000;
+const LEGEND_LONG_PRESS_MS = 420;
 
 async function fetchSeries(
   type: MetricType,
@@ -92,6 +98,10 @@ export function Board({
   );
   const [live, setLive] = useState<SeriesMap>({});
   const [slug, setSlug] = useState<ReceiptSlug>(initialSlug);
+  const [hiddenSlugs, setHiddenSlugs] = useState<ReadonlySet<ReceiptSlug>>(
+    () => new Set()
+  );
+  const [hoveredSlug, setHoveredSlug] = useState<ReceiptSlug | null>(null);
   const [rangeCommand, setRangeCommand] = useState<RangeCommand>({
     range: "ALL",
     nonce: 0,
@@ -103,6 +113,12 @@ export function Board({
   const [inspecting, setInspecting] = useState(false);
   const cardRef = useRef<{ url: string; blob: Promise<Blob | null> } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const legendPressRef = useRef<{
+    timer: number | null;
+    soloed: boolean;
+    startX: number;
+    startY: number;
+  }>({ timer: null, soloed: false, startX: 0, startY: 0 });
 
   const series = useMemo(() => {
     const seeded: SeriesMap = { ...initialSeries };
@@ -127,7 +143,9 @@ export function Board({
 
   useEffect(() => {
     const sync = () => {
-      setSlug(parseSlug(new URLSearchParams(window.location.search).get("m")));
+      const params = new URLSearchParams(window.location.search);
+      setSlug(parseSlug(params.get("m")));
+      setHiddenSlugs(new Set(parseHiddenSlugs(params.get("hide"))));
     };
     sync();
     window.addEventListener("popstate", sync);
@@ -180,11 +198,71 @@ export function Board({
     [activePreset, overlay.legend, series, visibleWindow]
   );
 
+  const availableSlugs = useMemo(
+    () => overlay.legend.map((entry) => entry.slug),
+    [overlay.legend]
+  );
+
+  const colorBySlug = useMemo(() => {
+    const map = new Map<ReceiptSlug, string>();
+    for (const entry of overlay.legend) {
+      map.set(entry.slug, entry.color);
+    }
+    return map;
+  }, [overlay.legend]);
+
+  const effectiveHovered =
+    hoveredSlug && !hiddenSlugs.has(hoveredSlug) ? hoveredSlug : null;
+  const focusedSlug: ReceiptSlug | null =
+    effectiveHovered ?? (!hiddenSlugs.has(slug) ? slug : null);
+  const hoverFocused = effectiveHovered !== null;
+
   const isZoomed = activePreset !== "ALL";
   const customWindowLabel =
     activePreset === null && visibleWindow
       ? formatWindowLabel(visibleWindow)
       : null;
+
+  const syncHideUrl = useCallback((next: ReadonlySet<ReceiptSlug>) => {
+    const url = new URL(window.location.href);
+    const encoded = serializeHiddenSlugs(next);
+    if (encoded) {
+      url.searchParams.set("hide", encoded);
+    } else {
+      url.searchParams.delete("hide");
+    }
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }, []);
+
+  const toggleLine = useCallback(
+    (target: ReceiptSlug) => {
+      setHiddenSlugs((prev) => {
+        const next = toggleHiddenSlug(prev, target);
+        syncHideUrl(next);
+        return next;
+      });
+      setHoveredSlug((current) => (current === target ? null : current));
+    },
+    [syncHideUrl]
+  );
+
+  const soloLine = useCallback(
+    (target: ReceiptSlug) => {
+      setHiddenSlugs((prev) => {
+        const next = soloHiddenSlugs(prev, target, availableSlugs);
+        syncHideUrl(next);
+        return next;
+      });
+      setHoveredSlug((current) => (current && current !== target ? null : current));
+    },
+    [availableSlugs, syncHideUrl]
+  );
+
+  const showAllLines = useCallback(() => {
+    const empty = new Set<ReceiptSlug>();
+    setHiddenSlugs(empty);
+    syncHideUrl(empty);
+  }, [syncHideUrl]);
 
   const selectRange = (word: RangeWord) => {
     setRangeCommand((prev) => ({ range: word, nonce: prev.nonce + 1 }));
@@ -233,8 +311,10 @@ export function Board({
   };
 
   useEffect(() => {
+    const press = legendPressRef.current;
     return () => {
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (press.timer != null) window.clearTimeout(press.timer);
     };
   }, []);
 
@@ -303,6 +383,13 @@ export function Board({
     }
   };
 
+  const clearLegendTimer = () => {
+    if (legendPressRef.current.timer != null) {
+      window.clearTimeout(legendPressRef.current.timer);
+      legendPressRef.current.timer = null;
+    }
+  };
+
   return (
     <main className="board-lock board-safe flex h-screen w-full flex-col overflow-hidden bg-[var(--wr-bg)] text-[var(--wr-fg)] supports-[height:100dvh]:h-dvh">
       <section className="flex min-h-0 flex-1 flex-col">
@@ -333,11 +420,16 @@ export function Board({
               <div className="absolute inset-0">
                 <OverlayChart
                   lines={overlay.draw}
-                  focus={slug}
+                  focus={focusedSlug}
+                  hoverFocused={hoverFocused}
+                  hiddenSlugs={hiddenSlugs}
                   span={overlay.span}
                   rangeCommand={rangeCommand}
                   onVisibleRangeChange={setVisibleWindow}
                   onTouchInspect={setInspecting}
+                  onHoverFocusChange={setHoveredSlug}
+                  onToggleLine={toggleLine}
+                  onSoloLine={soloLine}
                 />
               </div>
               <ol
@@ -347,7 +439,8 @@ export function Board({
                 }`}
               >
                 {legend.map((entry) => {
-                  const selected = slug === entry.slug;
+                  const isHidden = hiddenSlugs.has(entry.slug);
+                  const isFocused = !isHidden && focusedSlug === entry.slug;
                   return (
                     <li
                       key={entry.slug}
@@ -357,18 +450,86 @@ export function Board({
                     >
                       <button
                         type="button"
-                        aria-pressed={selected}
-                        onClick={() => promote(entry.slug, "legend")}
-                        className={`flex touch-manipulation items-center gap-1.5 ${
-                          selected
-                            ? "text-[var(--wr-fg)]"
-                            : "text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
+                        aria-pressed={!isHidden}
+                        data-legend-slug={entry.slug}
+                        data-hidden={isHidden ? "true" : undefined}
+                        data-focused={isFocused ? "true" : undefined}
+                        title={
+                          isHidden
+                            ? "Click to show · Alt-click to solo"
+                            : "Click to hide · Alt-click to solo"
+                        }
+                        onMouseEnter={() => {
+                          if (!isHidden) setHoveredSlug(entry.slug);
+                        }}
+                        onMouseLeave={() => {
+                          setHoveredSlug((cur) => (cur === entry.slug ? null : cur));
+                        }}
+                        onTouchStart={(event) => {
+                          clearLegendTimer();
+                          const touch = event.touches[0];
+                          legendPressRef.current.soloed = false;
+                          legendPressRef.current.startX = touch?.clientX ?? 0;
+                          legendPressRef.current.startY = touch?.clientY ?? 0;
+                          legendPressRef.current.timer = window.setTimeout(() => {
+                            legendPressRef.current.timer = null;
+                            legendPressRef.current.soloed = true;
+                            try {
+                              navigator.vibrate?.(12);
+                            } catch {
+                              /* ignore */
+                            }
+                            soloLine(entry.slug);
+                          }, LEGEND_LONG_PRESS_MS);
+                        }}
+                        onTouchMove={(event) => {
+                          const touch = event.touches[0];
+                          if (!touch) return;
+                          if (
+                            Math.hypot(
+                              touch.clientX - legendPressRef.current.startX,
+                              touch.clientY - legendPressRef.current.startY
+                            ) > 10
+                          ) {
+                            clearLegendTimer();
+                          }
+                        }}
+                        onTouchEnd={() => {
+                          clearLegendTimer();
+                        }}
+                        onTouchCancel={() => {
+                          clearLegendTimer();
+                          legendPressRef.current.soloed = false;
+                        }}
+                        onClick={(event) => {
+                          if (legendPressRef.current.soloed) {
+                            legendPressRef.current.soloed = false;
+                            return;
+                          }
+                          if (event.altKey) {
+                            soloLine(entry.slug);
+                          } else {
+                            toggleLine(entry.slug);
+                          }
+                        }}
+                        className={`flex touch-manipulation items-center gap-1.5 transition-opacity duration-100 ${
+                          isHidden
+                            ? "text-[var(--wr-dim)] opacity-45 line-through hover:opacity-75"
+                            : isFocused
+                              ? "font-semibold text-[var(--wr-fg)]"
+                              : hoverFocused
+                                ? "text-[var(--wr-muted)] opacity-55 hover:text-[var(--wr-fg)] hover:opacity-100"
+                                : "text-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
                         }`}
                       >
                         <span
                           aria-hidden
-                          className="size-1.5 shrink-0 rounded-full"
-                          style={{ background: entry.color }}
+                          className={`size-1.5 shrink-0 rounded-full transition-transform duration-100 ${
+                            isFocused ? "scale-125" : ""
+                          }`}
+                          style={{
+                            background: isHidden ? "#475569" : entry.color,
+                          }}
                         />
                         <span>{entry.name}</span>
                         <span className="tabular-nums text-[var(--wr-dim)]">
@@ -383,6 +544,22 @@ export function Board({
                     </li>
                   );
                 })}
+                {hiddenSlugs.size > 0 ? (
+                  <li
+                    className={`mt-0.5 border-t border-[var(--wr-border)]/70 pt-1 ${
+                      inspecting ? "pointer-events-none" : "pointer-events-auto"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      data-show-all=""
+                      onClick={showAllLines}
+                      className="inline-flex touch-manipulation items-center rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/90 px-1.5 py-0.5 font-mono text-[10px] leading-tight text-[var(--wr-muted)] transition-colors hover:border-[var(--wr-muted)] hover:text-[var(--wr-fg)]"
+                    >
+                      Show all
+                    </button>
+                  </li>
+                ) : null}
               </ol>
             </ErrorBoundary>
           ) : (
@@ -458,13 +635,34 @@ export function Board({
           const number = value == null ? "—" : stickerNumber(receipt.metric, value);
           const arrow = value == null ? null : arrowFor(points.map((point) => point.value));
           const selected = slug === receipt.slug;
+          const isHidden = hiddenSlugs.has(receipt.slug);
+          const isFocused = !isHidden && focusedSlug === receipt.slug;
+          const accent = colorBySlug.get(receipt.slug);
           return (
             <div
               key={receipt.slug}
-              className={`relative flex min-w-0 flex-col items-start px-2 py-2 text-left font-mono tabular-nums sm:px-3.5 sm:py-2.5 short:px-1.5 short:py-1 ${
-                selected
-                  ? "bg-white/10 text-[var(--wr-fg)]"
-                  : "bg-[var(--wr-bg)] text-[var(--wr-dim)]"
+              data-receipt-slug={receipt.slug}
+              data-focused={isFocused ? "true" : undefined}
+              data-hidden={isHidden ? "true" : undefined}
+              style={
+                isFocused && accent
+                  ? { boxShadow: `inset 0 2px 0 0 ${accent}` }
+                  : undefined
+              }
+              onMouseEnter={() => {
+                if (!isHidden) setHoveredSlug(receipt.slug);
+              }}
+              onMouseLeave={() => {
+                setHoveredSlug((cur) => (cur === receipt.slug ? null : cur));
+              }}
+              className={`relative flex min-w-0 flex-col items-start px-2 py-2 text-left font-mono tabular-nums transition-colors duration-100 sm:px-3.5 sm:py-2.5 short:px-1.5 short:py-1 ${
+                isFocused
+                  ? "bg-white/[0.14] text-[var(--wr-fg)]"
+                  : selected
+                    ? "bg-white/[0.06] text-[var(--wr-muted)]"
+                    : isHidden
+                      ? "bg-[var(--wr-bg)] text-[var(--wr-dim)]/55"
+                      : "bg-[var(--wr-bg)] text-[var(--wr-dim)]"
               }`}
             >
               <button
@@ -472,7 +670,11 @@ export function Board({
                 aria-pressed={selected}
                 onClick={() => promote(receipt.slug, "receipt")}
                 className={`flex w-full touch-manipulation flex-col items-start gap-0.5 text-left ${
-                  selected ? "" : "hover:text-[var(--wr-muted)]"
+                  isFocused
+                    ? "font-semibold"
+                    : selected
+                      ? ""
+                      : "hover:text-[var(--wr-muted)]"
                 }`}
               >
                 <span className="block w-full truncate pr-4 text-[9px] uppercase tracking-[0.06em] sm:pr-5 sm:text-[10px] sm:tracking-[0.14em] short:pr-4 short:text-[8.5px] short:tracking-[0.04em]">

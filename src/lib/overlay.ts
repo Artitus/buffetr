@@ -119,13 +119,19 @@ function valueOn(points: SeriesPoint[], day: string, heldUntil: string | null): 
 
 /**
  * Sticker rows for one chart day. Values are the series' own units.
- * A series is included only while its line (real or held) covers that day.
+ * A series is included only while its line (real or held) covers that day
+ * and it is not hidden.
  * Order follows the receipt strip: Buffett, BTC, Houses, Debt, Gold, Fear, 10Y-2Y, Mortgage.
  */
-export function hoverReadings(lines: OverlayEntry[], day: string): HoverReading[] {
+export function hoverReadings(
+  lines: OverlayEntry[],
+  day: string,
+  hidden?: ReadonlySet<ReceiptSlug>
+): HoverReading[] {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
   const rows: HoverReading[] = [];
   for (const line of lines) {
+    if (hidden?.has(line.slug)) continue;
     const heldUntil = line.held.at(-1)?.date ?? null;
     const value = valueOn(line.actual, day, heldUntil);
     if (value == null) continue;
@@ -450,6 +456,116 @@ export function formatWindowLabel(window: OverlaySpan): string {
     return `${fromMonth} – ${toMonth} '${toYr}`;
   }
   return `${fromMonth} '${fromYr} – ${toMonth} '${toYr}`;
+}
+
+export interface SelectionDelta {
+  from: string;
+  to: string;
+  dateLabel: string;
+  seriesSlug: ReceiptSlug | null;
+  seriesName: string | null;
+  seriesColor: string | null;
+  changeLabel: string | null;
+  direction: "up" | "down" | "flat" | null;
+}
+
+/** Precise start-to-end date span for a drag-select box readout. */
+export function formatSelectionDates(from: string, to: string): string {
+  const start = from <= to ? from : to;
+  const end = from <= to ? to : from;
+  const fromMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(start);
+  const toMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(end);
+  if (!fromMatch || !toMatch) return `${start} – ${end}`;
+  const fromMonth = MONTHS[Number(fromMatch[2]) - 1];
+  const toMonth = MONTHS[Number(toMatch[2]) - 1];
+  if (!fromMonth || !toMonth) return `${start} – ${end}`;
+  const fromDay = Number(fromMatch[3]);
+  const toDay = Number(toMatch[3]);
+  const fromYr = fromMatch[1].slice(2);
+  const toYr = toMatch[1].slice(2);
+  if (fromMatch[1] === toMatch[1]) {
+    if (fromMatch[2] === toMatch[2]) {
+      return `${fromMonth} ${fromDay} – ${toDay}, '${toYr}`;
+    }
+    return `${fromMonth} ${fromDay} – ${toMonth} ${toDay}, '${toYr}`;
+  }
+  return `${fromMonth} ${fromDay} '${fromYr} – ${toMonth} ${toDay} '${toYr}`;
+}
+
+/**
+ * Date span and percentage (or pp for 10Y-2Y spread) change across a drag-selected
+ * range for the focused visible series.
+ */
+export function selectionDelta(
+  lines: OverlayEntry[],
+  focus: ReceiptSlug | null,
+  fromDay: string,
+  toDay: string,
+  hidden?: ReadonlySet<ReceiptSlug>
+): SelectionDelta {
+  const from = fromDay <= toDay ? fromDay : toDay;
+  const to = fromDay <= toDay ? toDay : fromDay;
+  const dateLabel = formatSelectionDates(from, to);
+
+  const isVisible = (line: OverlayEntry) => !hidden?.has(line.slug);
+  const target =
+    (focus ? lines.find((line) => line.slug === focus && isVisible(line)) : undefined) ??
+    lines.find((line) => line.slug === "buffett" && isVisible(line)) ??
+    [...lines].reverse().find(isVisible) ??
+    null;
+
+  if (!target) {
+    return {
+      from,
+      to,
+      dateLabel,
+      seriesSlug: null,
+      seriesName: null,
+      seriesColor: null,
+      changeLabel: null,
+      direction: null,
+    };
+  }
+
+  const heldUntil = target.held.at(-1)?.date ?? null;
+  const startVal = valueOn(target.actual, from, heldUntil);
+  const endVal = valueOn(target.actual, to, heldUntil);
+  let changeLabel: string | null = null;
+  let direction: "up" | "down" | "flat" | null = null;
+
+  if (startVal != null && endVal != null) {
+    const diff = endVal - startVal;
+    if (target.slug === "yield") {
+      const rounded = Math.abs(diff) < 0.005 ? 0 : diff;
+      direction = rounded === 0 ? "flat" : rounded > 0 ? "up" : "down";
+      const sign = rounded > 0 ? "+" : rounded < 0 ? "-" : "";
+      changeLabel = `${sign}${Math.abs(rounded).toFixed(2)}pp`;
+    } else if (startVal > 0) {
+      const pct = (diff / startVal) * 100;
+      const rounded = Math.abs(pct) < 0.05 ? 0 : pct;
+      direction = rounded === 0 ? "flat" : rounded > 0 ? "up" : "down";
+      const abs = Math.abs(rounded);
+      const formatted =
+        abs >= 1000
+          ? Math.round(abs).toLocaleString("en-US")
+          : abs >= 100
+            ? abs.toFixed(0)
+            : abs.toFixed(1);
+      const sign = rounded > 0 ? "+" : rounded < 0 ? "-" : "";
+      changeLabel = `${sign}${formatted}%`;
+    }
+  }
+
+  return {
+    from,
+    to,
+    dateLabel,
+    seriesSlug: target.slug,
+    seriesName: target.name,
+    seriesColor: target.color,
+    changeLabel,
+    direction,
+  };
 }
 
 /**

@@ -5,16 +5,25 @@ import {
   buildOverlay,
   chartDay,
   edgeReadingAt,
+  formatSelectionDates,
   formatWindowLabel,
   hoverReadings,
   interpolatedValueOn,
   legendForWindow,
   matchPresetRange,
   presetSpan,
+  selectionDelta,
   stickerDate,
   trailingMean,
   type OverlayEntry,
 } from "./overlay";
+import {
+  parseHiddenSlugs,
+  serializeHiddenSlugs,
+  soloHiddenSlugs,
+  toggleHiddenSlug,
+  type ReceiptSlug,
+} from "./verdict";
 
 function entry(
   slug: OverlayEntry["slug"],
@@ -319,4 +328,91 @@ test("formatWindowLabel formats multi-year, same-year, and same-month ranges", (
     formatWindowLabel({ from: "2024-05-02", to: "2024-05-28" }),
     "May 2 – 28, '24"
   );
+});
+
+test("parseHiddenSlugs, serializeHiddenSlugs, toggleHiddenSlug, and soloHiddenSlugs handle URL state and solo toggle", () => {
+  assert.deepEqual(parseHiddenSlugs(null), []);
+  assert.deepEqual(parseHiddenSlugs("yield, fear, bogus, FEAR, buffett"), [
+    "buffett",
+    "fear",
+    "yield",
+  ]);
+  assert.equal(
+    serializeHiddenSlugs(new Set<ReceiptSlug>(["yield", "fear"])),
+    "fear,yield"
+  );
+  assert.equal(serializeHiddenSlugs(new Set()), "");
+
+  const afterHide = toggleHiddenSlug(new Set(), "buffett");
+  assert.deepEqual([...afterHide], ["buffett"]);
+  const afterUnhide = toggleHiddenSlug(afterHide, "buffett");
+  assert.equal(afterUnhide.size, 0);
+
+  const avail: ReceiptSlug[] = ["buffett", "btc", "gold", "fear"];
+  const soloBtc = soloHiddenSlugs(new Set(), "btc", avail);
+  assert.deepEqual([...soloBtc], ["buffett", "gold", "fear"]);
+  // Soloing an already-soloed series restores all lines
+  const restored = soloHiddenSlugs(soloBtc, "btc", avail);
+  assert.equal(restored.size, 0);
+});
+
+test("hoverReadings omits hidden series including Buffett", () => {
+  const lines = [
+    entry("buffett", "Buffett", [{ date: "2024-01-01", value: 180 }]),
+    entry("btc", "BTC", [{ date: "2024-01-01", value: 45000 }]),
+    entry("gold", "Gold", [{ date: "2024-01-01", value: 2100 }]),
+  ];
+  const rows = hoverReadings(
+    lines,
+    "2024-01-01",
+    new Set<ReceiptSlug>(["buffett", "gold"])
+  );
+  assert.deepEqual(
+    rows.map((r) => r.slug),
+    ["btc"]
+  );
+});
+
+test("selectionDelta computes start-to-end date, % change, pp change for 10Y-2Y, and skips hidden focus", () => {
+  assert.equal(formatSelectionDates("2020-03-15", "2021-11-08"), "Mar 15 '20 – Nov 8 '21");
+  assert.equal(formatSelectionDates("2024-11-08", "2024-03-15"), "Mar 15 – Nov 8, '24");
+  assert.equal(formatSelectionDates("2024-05-02", "2024-05-19"), "May 2 – 19, '24");
+
+  const lines = [
+    entry("yield", "10Y-2Y", [
+      { date: "2023-01-01", value: -0.5 },
+      { date: "2024-01-01", value: 0.42 },
+    ]),
+    entry("btc", "BTC", [
+      { date: "2023-01-01", value: 20000 },
+      { date: "2024-01-01", value: 40000 },
+    ]),
+    entry("buffett", "Buffett", [
+      { date: "2023-01-01", value: 200 },
+      { date: "2024-01-01", value: 160 },
+    ]),
+  ];
+
+  // Reversed drag order auto-sorts chronologically
+  const down = selectionDelta(lines, "buffett", "2024-01-01", "2023-01-01");
+  assert.equal(down.seriesSlug, "buffett");
+  assert.equal(down.changeLabel, "-20.0%");
+  assert.equal(down.direction, "down");
+
+  // Yield curve crosses zero -> signed percentage points instead of bogus %
+  const spread = selectionDelta(lines, "yield", "2023-01-01", "2024-01-01");
+  assert.equal(spread.changeLabel, "+0.92pp");
+  assert.equal(spread.direction, "up");
+
+  // If focused metric is hidden, falls back to visible series
+  const fallback = selectionDelta(
+    lines,
+    "buffett",
+    "2023-01-01",
+    "2024-01-01",
+    new Set<ReceiptSlug>(["buffett"])
+  );
+  assert.equal(fallback.seriesSlug, "btc");
+  assert.equal(fallback.changeLabel, "+100%");
+  assert.equal(fallback.direction, "up");
 });
