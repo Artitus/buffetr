@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
+import { fetchBuffettSeries } from "@/lib/data-sources";
 import {
   getMetrics,
   getLatestMetric,
   isMetricType,
   METRIC_TYPES,
+  type Metric,
   type MetricType,
 } from "@/lib/supabase";
 import { historyIsComplete, loadFullHistory } from "@/lib/full-history";
+import { pickFreshestLatest, recordedDay } from "@/lib/latest-metric";
 import { loadHistoricalSeed } from "@/lib/seed/load-historical";
 
 export const runtime = "edge";
@@ -31,7 +34,38 @@ function toIsoDay(date: string): string {
   return `${date}T00:00:00.000Z`;
 }
 
-async function seedPoints(metricType: MetricType, limit: number) {
+const COMPUTED_LATEST_TIMEOUT_MS = 2500;
+
+function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function computedLatest(metricType: MetricType): Promise<Metric | null> {
+  if (metricType !== "buffett_indicator") return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const series = await Promise.race([
+      fetchBuffettSeries().catch(() => []),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), COMPUTED_LATEST_TIMEOUT_MS);
+      }),
+    ]);
+    const last = series?.at(-1);
+    if (!last || !Number.isFinite(last.value)) return null;
+    return {
+      id: 1,
+      metric_type: metricType,
+      value: last.value,
+      recorded_at: toIsoDay(last.date),
+      metadata: last.metadata,
+      created_at: new Date().toISOString(),
+    };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function seedPoints(metricType: MetricType, limit: number): Promise<Metric[]> {
   const seed = await loadHistoricalSeed(metricType);
   if (!seed?.length) return [];
 
@@ -102,18 +136,28 @@ export async function GET(
 
   try {
     if (latest) {
-      const metric = await getLatestMetric(metricType);
-      if (metric) {
-        return cachedJson({ data: metric, source: "supabase" });
-      }
+      const [metric, seeded] = await Promise.all([
+        getLatestMetric(metricType),
+        seedPoints(metricType, 1),
+      ]);
+      const seed = seeded.at(-1) ?? null;
+      const today = todayUtc();
+      const hasToday =
+        (recordedDay(metric?.recorded_at) ?? "") >= today ||
+        (recordedDay(seed?.recorded_at) ?? "") >= today;
+      const computed = hasToday ? null : await computedLatest(metricType);
 
-      const seeded = await seedPoints(metricType, cappedLimit);
-      const last = seeded.at(-1);
-      if (last) {
+      const best = pickFreshestLatest([
+        metric ? { data: metric, source: "supabase" } : null,
+        computed ? { data: computed, source: "computed" } : null,
+        seed ? { data: seed, source: "historical_seed" } : null,
+      ]);
+
+      if (best) {
         return cachedJson({
-          data: last,
-          source: "historical_seed",
-          label: SEED_LABEL,
+          data: best.data,
+          source: best.source,
+          ...(best.source === "historical_seed" ? { label: SEED_LABEL } : {}),
         });
       }
 
