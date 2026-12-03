@@ -33,11 +33,58 @@ export const RECEIPTS: ReadonlyArray<{
 ];
 
 const SLUGS = new Set<string>(RECEIPTS.map((r) => r.slug));
+const ALL_SLUGS: ReceiptSlug[] = RECEIPTS.map((r) => r.slug);
 
 export function parseSlug(raw: string | null | undefined): ReceiptSlug {
   const value = (raw || "").trim().toLowerCase();
   if (SLUGS.has(value)) return value as ReceiptSlug;
   return "buffett";
+}
+
+/** Parse a comma-separated `?hide=fear,yield` query param into canonical ReceiptSlugs. */
+export function parseHiddenSlugs(raw: string | null | undefined): ReceiptSlug[] {
+  if (!raw) return [];
+  const picked = new Set<ReceiptSlug>();
+  for (const part of raw.split(",")) {
+    const value = part.trim().toLowerCase();
+    if (SLUGS.has(value)) picked.add(value as ReceiptSlug);
+  }
+  return ALL_SLUGS.filter((slug) => picked.has(slug));
+}
+
+/** Serialize hidden slugs in canonical RECEIPTS order for `?hide=...`. */
+export function serializeHiddenSlugs(hidden: ReadonlySet<ReceiptSlug>): string {
+  if (hidden.size === 0) return "";
+  return ALL_SLUGS.filter((slug) => hidden.has(slug)).join(",");
+}
+
+export function toggleHiddenSlug(
+  current: ReadonlySet<ReceiptSlug>,
+  target: ReceiptSlug
+): Set<ReceiptSlug> {
+  const next = new Set(current);
+  if (next.has(target)) {
+    next.delete(target);
+  } else {
+    next.add(target);
+  }
+  return next;
+}
+
+/**
+ * Solo `target` among `available`: hides every other series, or restores all
+ * if `target` is already the only visible series.
+ */
+export function soloHiddenSlugs(
+  current: ReadonlySet<ReceiptSlug>,
+  target: ReceiptSlug,
+  available: readonly ReceiptSlug[] = ALL_SLUGS
+): Set<ReceiptSlug> {
+  const others = available.filter((slug) => slug !== target);
+  const alreadySolo =
+    !current.has(target) && others.length > 0 && others.every((slug) => current.has(slug));
+  if (alreadySolo) return new Set();
+  return new Set(others);
 }
 
 export function receiptBySlug(slug: ReceiptSlug) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   ColorType,
@@ -8,7 +8,6 @@ import {
   CrosshairMode,
   LineSeries,
   LineStyle,
-  TrackingModeExitMode,
   type AutoscaleInfo,
   type IChartApi,
   type ISeriesApi,
@@ -23,10 +22,12 @@ import {
   interpolatedValueOn,
   matchPresetRange,
   presetSpan,
+  selectionDelta,
   stickerDate,
   type HoverReading,
   type OverlayEntry,
   type OverlaySpan,
+  type SelectionDelta,
 } from "@/lib/overlay";
 import type { RangeWord, ReceiptSlug } from "@/lib/verdict";
 
@@ -35,10 +36,45 @@ interface EdgeTag {
   color: string;
   value: string;
   y: number;
+  hidden: boolean;
 }
 
 /** Row height for right-edge tags; they stack instead of overlapping. */
 const TAG_GAP = 16;
+const CLICK_HIT_RADIUS_PX = 14;
+const DRAG_SELECT_THRESHOLD_PX = 10;
+const TOUCH_SCRUB_THRESHOLD_PX = 8;
+const TOUCH_LONG_PRESS_MS = 380;
+const HINT_STORAGE_KEY = "buffetr:chart-drag-hint-v1";
+const hintListeners = new Set<() => void>();
+
+function subscribeHint(listener: () => void) {
+  hintListeners.add(listener);
+  return () => {
+    hintListeners.delete(listener);
+  };
+}
+
+function readHintVisible(): boolean {
+  try {
+    return window.localStorage.getItem(HINT_STORAGE_KEY) !== "1";
+  } catch {
+    return false;
+  }
+}
+
+function readHintServer(): boolean {
+  return false;
+}
+
+function markHintSeen() {
+  try {
+    window.localStorage.setItem(HINT_STORAGE_KEY, "1");
+  } catch {
+    /* storage unavailable */
+  }
+  for (const listener of hintListeners) listener();
+}
 
 interface Tip {
   day: string;
@@ -51,6 +87,16 @@ interface Tip {
   rows: HoverReading[];
 }
 
+interface SelectionOverlay {
+  left: number;
+  right: number;
+  plotHeight: number;
+  readoutX: number;
+  delta: SelectionDelta | null;
+  prompt?: string;
+  touch?: boolean;
+}
+
 export interface RangeCommand {
   range: RangeWord;
   nonce: number;
@@ -58,11 +104,16 @@ export interface RangeCommand {
 
 interface OverlayChartProps {
   lines: OverlayEntry[];
-  focus: ReceiptSlug;
+  focus: ReceiptSlug | null;
+  hoverFocused: boolean;
+  hiddenSlugs: ReadonlySet<ReceiptSlug>;
   span: OverlaySpan | null;
   rangeCommand: RangeCommand;
   onVisibleRangeChange?: (visible: OverlaySpan | null) => void;
   onTouchInspect?: (active: boolean) => void;
+  onHoverFocusChange?: (slug: ReceiptSlug | null) => void;
+  onToggleLine?: (slug: ReceiptSlug) => void;
+  onSoloLine?: (slug: ReceiptSlug) => void;
 }
 
 interface DrawnLine {
@@ -84,28 +135,41 @@ const PRICE_FORMAT = {
 export function OverlayChart({
   lines,
   focus,
+  hoverFocused,
+  hiddenSlugs,
   span,
   rangeCommand,
   onVisibleRangeChange,
   onTouchInspect,
+  onHoverFocusChange,
+  onToggleLine,
+  onSoloLine,
 }: OverlayChartProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<DrawnLine[]>([]);
   const spanSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const focusRef = useRef(focus);
+  const hoverFocusedRef = useRef(hoverFocused);
+  const hiddenRef = useRef(hiddenSlugs);
   const linesRef = useRef(lines);
   const spanRef = useRef(span);
   const onVisibleRangeChangeRef = useRef(onVisibleRangeChange);
   const onTouchInspectRef = useRef(onTouchInspect);
+  const onHoverFocusChangeRef = useRef(onHoverFocusChange);
+  const onToggleLineRef = useRef(onToggleLine);
+  const onSoloLineRef = useRef(onSoloLine);
   const tipDayRef = useRef<string | null>(null);
   const tipPointRef = useRef<{ x: number; y: number } | null>(null);
   const touchPinnedRef = useRef(false);
-  const wasPinnedOnTouchStartRef = useRef(false);
   const isTouchInteractionRef = useRef(false);
   const lastTouchAtRef = useRef(0);
+  const spaceHeldRef = useRef(false);
+  const lastHoverSlugRef = useRef<ReceiptSlug | null>(null);
+  const lastLineToggleRef = useRef<{ slug: ReceiptSlug; at: number } | null>(null);
   const savedViewRef = useRef<SavedView>({ mode: "preset", range: rangeCommand.range });
   const lastAppliedNonceRef = useRef(-1);
   const programmaticRef = useRef(false);
@@ -113,7 +177,11 @@ export function OverlayChart({
   const lastNotifiedKeyRef = useRef<string>("ALL");
   const [tip, setTip] = useState<Tip | null>(null);
   const [tags, setTags] = useState<EdgeTag[]>([]);
-  const [dragging, setDragging] = useState(false);
+  const [selection, setSelection] = useState<SelectionOverlay | null>(null);
+  const [panning, setPanning] = useState(false);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [hoveringLine, setHoveringLine] = useState(false);
+  const showHint = useSyncExternalStore(subscribeHint, readHintVisible, readHintServer);
   const placeTagsRef = useRef<() => void>(() => {});
   const applyPresetRef = useRef<(range: RangeWord) => void>(() => {});
   const restoreViewRef = useRef<() => void>(() => {});
@@ -128,9 +196,13 @@ export function OverlayChart({
     .join("|");
   const spanKey = span ? `${span.from}:${span.to}` : "";
 
+  const dismissHint = markHintSeen;
+
   useLayoutEffect(() => {
     focusRef.current = focus;
-  }, [focus]);
+    hoverFocusedRef.current = hoverFocused;
+    hiddenRef.current = hiddenSlugs;
+  }, [focus, hoverFocused, hiddenSlugs]);
 
   useLayoutEffect(() => {
     spanRef.current = span;
@@ -138,15 +210,15 @@ export function OverlayChart({
 
   useLayoutEffect(() => {
     onVisibleRangeChangeRef.current = onVisibleRangeChange;
-  }, [onVisibleRangeChange]);
-
-  useLayoutEffect(() => {
     onTouchInspectRef.current = onTouchInspect;
-  }, [onTouchInspect]);
+    onHoverFocusChangeRef.current = onHoverFocusChange;
+    onToggleLineRef.current = onToggleLine;
+    onSoloLineRef.current = onSoloLine;
+  }, [onHoverFocusChange, onSoloLine, onToggleLine, onTouchInspect, onVisibleRangeChange]);
 
   useLayoutEffect(() => {
-    onTouchInspectRef.current?.(Boolean(tip?.touch));
-  }, [tip?.touch]);
+    onTouchInspectRef.current?.(Boolean(tip?.touch || selection?.touch));
+  }, [selection?.touch, tip?.touch]);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -202,8 +274,8 @@ export function OverlayChart({
         handleScroll: {
           mouseWheel: true,
           pressedMouseMove: true,
-          horzTouchDrag: true,
-          vertTouchDrag: true,
+          horzTouchDrag: false,
+          vertTouchDrag: false,
         },
         handleScale: {
           axisPressedMouseMove: { time: true, price: false },
@@ -213,10 +285,7 @@ export function OverlayChart({
         },
         kineticScroll: {
           mouse: true,
-          touch: true,
-        },
-        trackingMode: {
-          exitMode: TrackingModeExitMode.OnNextTap,
+          touch: false,
         },
       });
     } catch (error) {
@@ -228,11 +297,20 @@ export function OverlayChart({
     let tagFrame = 0;
     let rangeFrame = 0;
 
+    const reportHoverFocus = (next: ReceiptSlug | null) => {
+      const safe = next && !hiddenRef.current.has(next) ? next : null;
+      if (lastHoverSlugRef.current === safe) return;
+      lastHoverSlugRef.current = safe;
+      onHoverFocusChangeRef.current?.(safe);
+    };
+
     const placeTagsNow = () => {
       const plotHeight = el.clientHeight - chart.timeScale().height();
       const visible = chart.timeScale().getVisibleRange();
       const edgeDay = chartDay(visible?.to) ?? spanRef.current?.to ?? null;
-      setTags(edgeTags(linesRef.current, seriesRef.current, plotHeight, edgeDay));
+      setTags(
+        edgeTags(linesRef.current, seriesRef.current, hiddenRef.current, plotHeight, edgeDay)
+      );
     };
 
     placeTagsRef.current = () => {
@@ -243,8 +321,12 @@ export function OverlayChart({
     const hideTip = (clearCrosshair = false) => {
       tipDayRef.current = null;
       tipPointRef.current = null;
+      const wasTouch = touchPinnedRef.current;
       touchPinnedRef.current = false;
       setTip((current) => (current == null ? current : null));
+      if (wasTouch) {
+        reportHoverFocus(null);
+      }
       if (clearCrosshair) {
         try {
           chart.clearCrosshairPosition();
@@ -262,17 +344,6 @@ export function OverlayChart({
       });
     };
 
-    const setWindowClamped = (window: OverlaySpan) => {
-      const full = spanRef.current;
-      const from = full && window.from < full.from ? full.from : window.from;
-      const to = full && window.to > full.to ? full.to : window.to;
-      if (from < to) {
-        chart.timeScale().setVisibleRange({ from: from as Time, to: to as Time });
-      } else {
-        chart.timeScale().fitContent();
-      }
-    };
-
     const emitVisibleWindow = (window: OverlaySpan | null) => {
       const key = window ? `${window.from}:${window.to}` : "ALL";
       if (lastNotifiedKeyRef.current === key) return;
@@ -280,53 +351,59 @@ export function OverlayChart({
       onVisibleRangeChangeRef.current?.(window);
     };
 
-    applyPresetRef.current = (range: RangeWord) => {
+    const applyRangeWindow = (window: OverlaySpan | null, saveAs: SavedView) => {
+      savedViewRef.current = saveAs;
       markProgrammatic();
       hideTip(true);
-      const full = spanRef.current;
       try {
-        if (range === "ALL" || !full) {
+        if (!window) {
           chart.timeScale().fitContent();
-          savedViewRef.current = { mode: "preset", range: "ALL" };
-          emitVisibleWindow(null);
         } else {
-          const target = presetSpan(range, full);
-          if (target && target.from < target.to) {
-            setWindowClamped(target);
-            savedViewRef.current = { mode: "preset", range };
-            emitVisibleWindow(target);
-          } else {
-            chart.timeScale().fitContent();
-            savedViewRef.current = { mode: "preset", range: "ALL" };
-            emitVisibleWindow(null);
-          }
+          chart.timeScale().setVisibleRange({
+            from: window.from as Time,
+            to: window.to as Time,
+          });
         }
-      } catch (error) {
-        console.error(error);
+      } catch {
+        try {
+          chart.timeScale().fitContent();
+        } catch {
+          /* ignore */
+        }
       }
       placeTagsRef.current();
     };
 
-    restoreViewRef.current = () => {
-      markProgrammatic();
-      const saved = savedViewRef.current;
-      try {
-        if (saved.mode === "custom") {
-          setWindowClamped(saved.window);
-        } else if (saved.range === "ALL" || !spanRef.current) {
-          chart.timeScale().fitContent();
-        } else {
-          const target = presetSpan(saved.range, spanRef.current);
-          if (target && target.from < target.to) {
-            setWindowClamped(target);
-          } else {
-            chart.timeScale().fitContent();
-          }
-        }
-      } catch (error) {
-        console.error(error);
+    const zoomToSpan = (window: OverlaySpan) => {
+      const ordered: OverlaySpan =
+        window.from <= window.to ? window : { from: window.to, to: window.from };
+      if (ordered.from === ordered.to) return;
+      applyRangeWindow(ordered, { mode: "custom", window: ordered });
+      const matched = matchPresetRange(ordered, spanRef.current);
+      emitVisibleWindow(matched === "ALL" ? null : ordered);
+    };
+
+    const applyPreset = (range: RangeWord) => {
+      if (range === "ALL") {
+        applyRangeWindow(null, { mode: "preset", range: "ALL" });
+        emitVisibleWindow(null);
+        return;
       }
-      placeTagsRef.current();
+      const target = presetSpan(range, spanRef.current);
+      applyRangeWindow(target, { mode: "preset", range });
+      emitVisibleWindow(target);
+    };
+
+    applyPresetRef.current = applyPreset;
+
+    restoreViewRef.current = () => {
+      const saved = savedViewRef.current;
+      if (saved.mode === "preset") {
+        applyPreset(saved.range);
+      } else {
+        applyRangeWindow(saved.window, saved);
+        emitVisibleWindow(saved.window);
+      }
     };
 
     const showTouchTip = (clientX: number, clientY: number) => {
@@ -339,11 +416,24 @@ export function OverlayChart({
         hideTip(true);
         return;
       }
+      const nearest = nearestLineAtPoint(
+        chart,
+        seriesRef.current,
+        linesRef.current,
+        hiddenRef.current,
+        localX,
+        localY,
+        rect.width,
+        Number.POSITIVE_INFINITY,
+        false
+      );
+      reportHoverFocus(nearest);
       const snapped = chart.timeScale().timeToCoordinate(day as Time);
       const x = snapped == null ? localX : snapped;
       syncCrosshair(chart, spanSeriesRef.current, seriesRef.current, day);
       const next = buildTip(
         linesRef.current,
+        hiddenRef.current,
         day,
         rect.left + x,
         rect.top + localY,
@@ -360,25 +450,86 @@ export function OverlayChart({
       setTip(next);
     };
 
+    const makeSelectionOverlay = (
+      startX: number,
+      curX: number,
+      rect: DOMRect,
+      prompt?: string,
+      touch = false
+    ): SelectionOverlay => {
+      const plotHeight = Math.max(0, el.clientHeight - chart.timeScale().height());
+      const left = Math.max(0, Math.min(rect.width, Math.min(startX, curX)));
+      const right = Math.max(0, Math.min(rect.width, Math.max(startX, curX)));
+      const fromDay = resolveDayAtX(chart, left, rect.width, linesRef.current);
+      const toDay = resolveDayAtX(chart, right, rect.width, linesRef.current);
+      const delta =
+        fromDay && toDay
+          ? selectionDelta(
+              linesRef.current,
+              focusRef.current,
+              fromDay,
+              toDay,
+              hiddenRef.current
+            )
+          : null;
+      const center = (left + right) / 2;
+      const pad = Math.min(130, rect.width / 2 - 8);
+      const readoutX = Math.max(pad, Math.min(rect.width - pad, center));
+      return { left, right, plotHeight, readoutX, delta, prompt, touch };
+    };
+
+    let mouseSelecting = false;
+    let isPanningMouse = false;
+
     const onCrosshair = (param: MouseEventParams) => {
+      if (mouseSelecting || isPanningMouse) return;
       const isRecentTouch =
         isTouchInteractionRef.current || Date.now() - lastTouchAtRef.current < 500;
+      if (isRecentTouch) return;
       const day = chartDay(param.time);
       const point = param.point;
-      if (!day || !point || point.x < 0 || point.y < 0) {
-        if (touchPinnedRef.current && !param.sourceEvent) return;
+      const plotHeight = Math.max(0, el.clientHeight - chart.timeScale().height());
+      if (!day || !point || point.x < 0 || point.y < 0 || point.y > plotHeight) {
         hideTip();
+        reportHoverFocus(null);
+        setHoveringLine(false);
         return;
       }
       const rect = el.getBoundingClientRect();
+      const nearestVisible = nearestLineAtPoint(
+        chart,
+        seriesRef.current,
+        linesRef.current,
+        hiddenRef.current,
+        point.x,
+        point.y,
+        rect.width,
+        Number.POSITIVE_INFINITY,
+        false
+      );
+      reportHoverFocus(nearestVisible);
+      const clickable = nearestLineAtPoint(
+        chart,
+        seriesRef.current,
+        linesRef.current,
+        hiddenRef.current,
+        point.x,
+        point.y,
+        rect.width,
+        CLICK_HIT_RADIUS_PX,
+        true
+      );
+      setHoveringLine(clickable != null);
+
       const snapped = chart.timeScale().timeToCoordinate(param.time as Time);
       const x = snapped == null ? point.x : snapped;
       const next = buildTip(
         linesRef.current,
+        hiddenRef.current,
         day,
         rect.left + x,
         rect.top + point.y,
-        isRecentTouch,
+        false,
         rect
       );
       if (!next) {
@@ -387,35 +538,16 @@ export function OverlayChart({
       }
       tipDayRef.current = day;
       tipPointRef.current = point;
-      touchPinnedRef.current = isRecentTouch;
+      touchPinnedRef.current = false;
       setTip(next);
     };
 
-    let pinch: {
-      dist: number;
-      midX: number;
-      from: number;
-      to: number;
-      width: number;
-    } | null = null;
-    let lastPinchEndAt = 0;
-
-    const onClick = (param: MouseEventParams) => {
-      const isRecentTouch =
-        isTouchInteractionRef.current || Date.now() - lastTouchAtRef.current < 500;
-      if (!isRecentTouch) return;
-      if (Date.now() - lastPinchEndAt < 250) return;
-      if (wasPinnedOnTouchStartRef.current) {
-        hideTip(true);
-        return;
-      }
-      const point = param.point;
-      if (!point || point.x < 0 || point.y < 0) return;
-      const rect = el.getBoundingClientRect();
-      showTouchTip(rect.left + point.x, rect.top + point.y);
-    };
-
     const onResetAll = () => {
+      const recentToggle = lastLineToggleRef.current;
+      if (recentToggle && Date.now() - recentToggle.at < 350) {
+        lastLineToggleRef.current = null;
+        onToggleLineRef.current?.(recentToggle.slug);
+      }
       applyPresetRef.current("ALL");
     };
 
@@ -444,6 +576,34 @@ export function OverlayChart({
       placeTagsRef.current();
     };
 
+    let pinch: {
+      dist: number;
+      midX: number;
+      from: number;
+      to: number;
+      width: number;
+    } | null = null;
+    let lastPinchEndAt = 0;
+
+    interface TouchGesture {
+      mode: "pending" | "scrub" | "select";
+      startX: number;
+      startY: number;
+      curX: number;
+      curY: number;
+      timer: number | null;
+      wasPinned: boolean;
+    }
+    let touchGesture: TouchGesture | null = null;
+    let lastTap: { x: number; y: number; at: number } | null = null;
+
+    const cancelTouchGesture = () => {
+      if (!touchGesture) return;
+      if (touchGesture.timer != null) window.clearTimeout(touchGesture.timer);
+      if (touchGesture.mode === "select") setSelection(null);
+      touchGesture = null;
+    };
+
     const beginPinch = (touches: TouchList) => {
       if (touches.length < 2) return;
       const dist = Math.hypot(
@@ -464,52 +624,170 @@ export function OverlayChart({
     };
 
     const onTouchStartCapture = (event: TouchEvent) => {
-      lastTouchAtRef.current = Date.now();
-      isTouchInteractionRef.current = true;
-      if (event.touches.length === 1) {
-        wasPinnedOnTouchStartRef.current = touchPinnedRef.current;
+      if (hintRef.current && event.target instanceof Node && hintRef.current.contains(event.target)) {
         return;
       }
+      lastTouchAtRef.current = Date.now();
+      isTouchInteractionRef.current = true;
       if (event.touches.length === 2) {
+        cancelTouchGesture();
         hideTip(true);
         beginPinch(event.touches);
         if (event.cancelable) event.preventDefault();
         event.stopPropagation();
+        return;
+      }
+      if (event.touches.length === 1) {
+        cancelTouchGesture();
+        const t = event.touches[0];
+        const rect = el.getBoundingClientRect();
+        const localX = Math.max(0, Math.min(rect.width - 1, t.clientX - rect.left));
+        const localY = Math.max(0, Math.min(rect.height - 1, t.clientY - rect.top));
+        const gesture: TouchGesture = {
+          mode: "pending",
+          startX: localX,
+          startY: localY,
+          curX: localX,
+          curY: localY,
+          timer: null,
+          wasPinned: touchPinnedRef.current,
+        };
+        gesture.timer = window.setTimeout(() => {
+          if (touchGesture !== gesture || gesture.mode !== "pending") return;
+          gesture.mode = "select";
+          gesture.timer = null;
+          hideTip(true);
+          try {
+            navigator.vibrate?.(12);
+          } catch {
+            /* ignore */
+          }
+          setSelection(
+            makeSelectionOverlay(
+              gesture.startX,
+              gesture.curX,
+              el.getBoundingClientRect(),
+              "Drag to zoom",
+              true
+            )
+          );
+        }, TOUCH_LONG_PRESS_MS);
+        touchGesture = gesture;
       }
     };
 
     const onTouchMoveCapture = (event: TouchEvent) => {
-      if (event.touches.length !== 2) return;
-      if (!pinch) beginPinch(event.touches);
-      if (pinch) {
-        const dist = Math.hypot(
-          event.touches[1].clientX - event.touches[0].clientX,
-          event.touches[1].clientY - event.touches[0].clientY
-        );
-        const ratio = Math.max(0.05, Math.min(20, dist / pinch.dist));
-        const rect = el.getBoundingClientRect();
-        const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2 - rect.left;
-        const startSpan = pinch.to - pinch.from;
-        const minSpan = Math.max(8, pinch.width / 120);
-        const nextSpan = Math.max(minSpan, startSpan / ratio);
-        const anchorFrac = Math.max(0, Math.min(1, pinch.midX / pinch.width));
-        const anchorLogical = pinch.from + startSpan * anchorFrac;
-        const panShift = ((pinch.midX - midX) / pinch.width) * nextSpan;
-        const nextFrom = anchorLogical - nextSpan * anchorFrac + panShift;
-        chart.timeScale().setVisibleLogicalRange({
-          from: nextFrom,
-          to: nextFrom + nextSpan,
-        });
+      if (event.touches.length === 2) {
+        cancelTouchGesture();
+        if (!pinch) beginPinch(event.touches);
+        if (pinch) {
+          const dist = Math.hypot(
+            event.touches[1].clientX - event.touches[0].clientX,
+            event.touches[1].clientY - event.touches[0].clientY
+          );
+          const ratio = Math.max(0.05, Math.min(20, dist / pinch.dist));
+          const rect = el.getBoundingClientRect();
+          const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2 - rect.left;
+          const startSpan = pinch.to - pinch.from;
+          const minSpan = Math.max(8, pinch.width / 120);
+          const nextSpan = Math.max(minSpan, startSpan / ratio);
+          const anchorFrac = Math.max(0, Math.min(1, pinch.midX / pinch.width));
+          const anchorLogical = pinch.from + startSpan * anchorFrac;
+          const panShift = ((pinch.midX - midX) / pinch.width) * nextSpan;
+          const nextFrom = anchorLogical - nextSpan * anchorFrac + panShift;
+          chart.timeScale().setVisibleLogicalRange({
+            from: nextFrom,
+            to: nextFrom + nextSpan,
+          });
+        }
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+        return;
       }
-      if (event.cancelable) event.preventDefault();
-      event.stopPropagation();
+      if (event.touches.length === 1 && touchGesture) {
+        if (event.cancelable) event.preventDefault();
+        const t = event.touches[0];
+        const rect = el.getBoundingClientRect();
+        const localX = Math.max(0, Math.min(rect.width - 1, t.clientX - rect.left));
+        const localY = Math.max(0, Math.min(rect.height - 1, t.clientY - rect.top));
+        touchGesture.curX = localX;
+        touchGesture.curY = localY;
+
+        if (touchGesture.mode === "pending") {
+          const moved = Math.hypot(
+            localX - touchGesture.startX,
+            localY - touchGesture.startY
+          );
+          if (moved >= TOUCH_SCRUB_THRESHOLD_PX) {
+            if (touchGesture.timer != null) {
+              window.clearTimeout(touchGesture.timer);
+              touchGesture.timer = null;
+            }
+            touchGesture.mode = "scrub";
+          }
+        }
+
+        if (touchGesture.mode === "scrub") {
+          showTouchTip(rect.left + localX, rect.top + localY);
+        } else if (touchGesture.mode === "select") {
+          setSelection(makeSelectionOverlay(touchGesture.startX, localX, rect, undefined, true));
+        }
+      }
     };
 
     const onTouchEndCapture = (event: TouchEvent) => {
       if (pinch && event.touches.length < 2) {
         pinch = null;
         lastPinchEndAt = Date.now();
+        return;
       }
+      if (!touchGesture || event.touches.length > 0) return;
+      const finished = touchGesture;
+      touchGesture = null;
+      if (finished.timer != null) window.clearTimeout(finished.timer);
+      if (Date.now() - lastPinchEndAt < 250) {
+        setSelection(null);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (finished.mode === "select") {
+        setSelection(null);
+        if (Math.abs(finished.curX - finished.startX) >= 12) {
+          const fromDay = resolveDayAtX(chart, finished.startX, rect.width, linesRef.current);
+          const toDay = resolveDayAtX(chart, finished.curX, rect.width, linesRef.current);
+          if (fromDay && toDay && fromDay !== toDay) {
+            zoomToSpan({ from: fromDay, to: toDay });
+            return;
+          }
+        }
+        showTouchTip(rect.left + finished.startX, rect.top + finished.startY);
+        return;
+      }
+      if (finished.mode === "scrub") {
+        return;
+      }
+      const now = Date.now();
+      if (
+        lastTap &&
+        now - lastTap.at < 320 &&
+        Math.hypot(finished.startX - lastTap.x, finished.startY - lastTap.y) < 32
+      ) {
+        lastTap = null;
+        hideTip(true);
+        applyPresetRef.current("ALL");
+        return;
+      }
+      lastTap = { x: finished.startX, y: finished.startY, at: now };
+      if (finished.wasPinned) {
+        hideTip(true);
+      } else {
+        showTouchTip(rect.left + finished.startX, rect.top + finished.startY);
+      }
+    };
+
+    const onTouchCancelCapture = () => {
+      pinch = null;
+      cancelTouchGesture();
     };
 
     const onMouseMove = () => {
@@ -518,17 +796,155 @@ export function OverlayChart({
       }
     };
 
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" || event.button !== 0) return;
+    const onMouseLeave = () => {
+      if (mouseSelecting || isPanningMouse) return;
+      reportHoverFocus(null);
+      setHoveringLine(false);
+    };
+
+    let cleanupMouseDrag: (() => void) | null = null;
+
+    const onMouseDownCapture = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      if (Date.now() - lastTouchAtRef.current < 500) return;
+      if (hintRef.current && event.target instanceof Node && hintRef.current.contains(event.target)) {
+        return;
+      }
       isTouchInteractionRef.current = false;
-      setDragging(true);
-      const endDrag = () => {
-        setDragging(false);
-        window.removeEventListener("pointerup", endDrag);
-        window.removeEventListener("pointercancel", endDrag);
+
+      const rect = el.getBoundingClientRect();
+      const startX = event.clientX - rect.left;
+      const startY = event.clientY - rect.top;
+      const plotHeight = Math.max(0, el.clientHeight - chart.timeScale().height());
+      if (startY >= plotHeight) return;
+
+      if (event.shiftKey || spaceHeldRef.current) {
+        isPanningMouse = true;
+        setPanning(true);
+        hideTip();
+        markHintSeen();
+        const endPan = () => {
+          isPanningMouse = false;
+          setPanning(false);
+          window.removeEventListener("mouseup", endPan);
+          window.removeEventListener("blur", endPan);
+        };
+        window.addEventListener("mouseup", endPan);
+        window.addEventListener("blur", endPan);
+        return;
+      }
+
+      event.stopPropagation();
+      event.preventDefault();
+
+      cleanupMouseDrag?.();
+      const altKey = event.altKey;
+      const detail = event.detail;
+      let curX = startX;
+      let selecting = false;
+
+      const finish = () => {
+        mouseSelecting = false;
+        window.removeEventListener("mousemove", handleMove);
+        window.removeEventListener("mouseup", handleUp);
+        window.removeEventListener("keydown", handleKey);
+        window.removeEventListener("blur", handleCancel);
+        cleanupMouseDrag = null;
       };
-      window.addEventListener("pointerup", endDrag);
-      window.addEventListener("pointercancel", endDrag);
+
+      const handleCancel = () => {
+        finish();
+        setSelection(null);
+      };
+
+      const handleKey = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === "Escape") {
+          handleCancel();
+        }
+      };
+
+      const handleMove = (moveEvent: MouseEvent) => {
+        const liveRect = el.getBoundingClientRect();
+        curX = Math.max(0, Math.min(liveRect.width, moveEvent.clientX - liveRect.left));
+        if (!altKey && !selecting && Math.abs(curX - startX) >= DRAG_SELECT_THRESHOLD_PX) {
+          selecting = true;
+          mouseSelecting = true;
+          hideTip(true);
+          reportHoverFocus(null);
+          setHoveringLine(false);
+        }
+        if (selecting) {
+          setSelection(makeSelectionOverlay(startX, curX, liveRect));
+        }
+      };
+
+      const handleUp = () => {
+        finish();
+        if (selecting) {
+          setSelection(null);
+          const liveRect = el.getBoundingClientRect();
+          const fromDay = resolveDayAtX(chart, startX, liveRect.width, linesRef.current);
+          const toDay = resolveDayAtX(chart, curX, liveRect.width, linesRef.current);
+          if (fromDay && toDay && fromDay !== toDay) {
+            zoomToSpan({ from: fromDay, to: toDay });
+            markHintSeen();
+          }
+          return;
+        }
+        const liveRect = el.getBoundingClientRect();
+        const hit = nearestLineAtPoint(
+          chart,
+          seriesRef.current,
+          linesRef.current,
+          hiddenRef.current,
+          startX,
+          startY,
+          liveRect.width,
+          CLICK_HIT_RADIUS_PX,
+          true
+        );
+        if (!hit) return;
+        if (altKey) {
+          onSoloLineRef.current?.(hit);
+          markHintSeen();
+        } else if (detail <= 1) {
+          onToggleLineRef.current?.(hit);
+          lastLineToggleRef.current = { slug: hit, at: Date.now() };
+          markHintSeen();
+        }
+      };
+
+      cleanupMouseDrag = handleCancel;
+      window.addEventListener("mousemove", handleMove);
+      window.addEventListener("mouseup", handleUp);
+      window.addEventListener("keydown", handleKey);
+      window.addEventListener("blur", handleCancel);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space") return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(target.tagName)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (!spaceHeldRef.current) {
+        spaceHeldRef.current = true;
+        setSpaceHeld(true);
+      }
+    };
+
+    const releaseSpace = () => {
+      if (!spaceHeldRef.current) return;
+      spaceHeldRef.current = false;
+      setSpaceHeld(false);
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Space") releaseSpace();
     };
 
     const onDocumentPointerDown = (event: PointerEvent) => {
@@ -550,17 +966,20 @@ export function OverlayChart({
     el.addEventListener("touchstart", onTouchStartCapture, { passive: false, capture: true });
     el.addEventListener("touchmove", onTouchMoveCapture, { passive: false, capture: true });
     el.addEventListener("touchend", onTouchEndCapture, { passive: true, capture: true });
-    el.addEventListener("touchcancel", onTouchEndCapture, { passive: true, capture: true });
+    el.addEventListener("touchcancel", onTouchCancelCapture, { passive: true, capture: true });
+    el.addEventListener("mousedown", onMouseDownCapture, { capture: true });
     el.addEventListener("mousemove", onMouseMove, { passive: true });
-    el.addEventListener("pointerdown", onPointerDown);
+    el.addEventListener("mouseleave", onMouseLeave);
     el.addEventListener("dblclick", onResetAll);
     el.addEventListener("gesturestart", preventSafariGesture, { passive: false });
     el.addEventListener("gesturechange", preventSafariGesture, { passive: false });
     wrapper.addEventListener("wheel", preventOuterWheel, { passive: false });
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", releaseSpace);
     document.addEventListener("pointerdown", onDocumentPointerDown);
 
     chart.subscribeCrosshairMove(onCrosshair);
-    chart.subscribeClick(onClick);
     chart.subscribeDblClick(onResetAll);
     chart.timeScale().subscribeVisibleTimeRangeChange(onVisibleTimeRange);
     chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleLogicalRange);
@@ -576,6 +995,8 @@ export function OverlayChart({
     observer.observe(el);
 
     return () => {
+      cleanupMouseDrag?.();
+      cancelTouchGesture();
       cancelAnimationFrame(tagFrame);
       cancelAnimationFrame(rangeFrame);
       cancelAnimationFrame(programmaticFrameRef.current);
@@ -585,17 +1006,20 @@ export function OverlayChart({
       el.removeEventListener("touchstart", onTouchStartCapture, true);
       el.removeEventListener("touchmove", onTouchMoveCapture, true);
       el.removeEventListener("touchend", onTouchEndCapture, true);
-      el.removeEventListener("touchcancel", onTouchEndCapture, true);
+      el.removeEventListener("touchcancel", onTouchCancelCapture, true);
+      el.removeEventListener("mousedown", onMouseDownCapture, true);
       el.removeEventListener("mousemove", onMouseMove);
-      el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("mouseleave", onMouseLeave);
       el.removeEventListener("dblclick", onResetAll);
       el.removeEventListener("gesturestart", preventSafariGesture);
       el.removeEventListener("gesturechange", preventSafariGesture);
       wrapper.removeEventListener("wheel", preventOuterWheel);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", releaseSpace);
       document.removeEventListener("pointerdown", onDocumentPointerDown);
       observer.disconnect();
       chart.unsubscribeCrosshairMove(onCrosshair);
-      chart.unsubscribeClick(onClick);
       chart.unsubscribeDblClick(onResetAll);
       chart.timeScale().unsubscribeVisibleTimeRangeChange(onVisibleTimeRange);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleLogicalRange);
@@ -646,6 +1070,8 @@ export function OverlayChart({
 
     for (const line of lines) {
       const focused = focusRef.current;
+      const hoverActive = hoverFocusedRef.current;
+      const hidden = hiddenRef.current.has(line.slug);
       const priceScaleId = line.slug;
       const drawn: DrawnLine = { slug: line.slug, solid: null, held: null };
       const autoscaleInfoProvider = (
@@ -674,11 +1100,11 @@ export function OverlayChart({
 
       if (line.points.length >= 2) {
         drawn.solid = chart.addSeries(LineSeries, {
-          color: lineColor(line, focused),
-          lineWidth: lineWidth(line, focused),
+          color: lineColor(line, focused, hoverActive, hidden),
+          lineWidth: lineWidth(line, focused, hoverActive, hidden),
           priceLineVisible: false,
           lastValueVisible: false,
-          crosshairMarkerVisible: line.slug === focused,
+          crosshairMarkerVisible: !hidden && line.slug === focused,
           priceScaleId,
           priceFormat: PRICE_FORMAT,
           autoscaleInfoProvider,
@@ -687,8 +1113,8 @@ export function OverlayChart({
       }
       if (line.held.length >= 2) {
         drawn.held = chart.addSeries(LineSeries, {
-          color: heldColor(line, focused),
-          lineWidth: lineWidth(line, focused),
+          color: heldColor(line, focused, hoverActive, hidden),
+          lineWidth: lineWidth(line, focused, hoverActive, hidden),
           lineStyle: LineStyle.Dashed,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -715,17 +1141,19 @@ export function OverlayChart({
     lines.forEach((line, index) => {
       const drawn = seriesRef.current[index];
       if (!drawn || drawn.slug !== line.slug) return;
+      const hidden = hiddenSlugs.has(line.slug);
       drawn.solid?.applyOptions({
-        color: lineColor(line, focus),
-        lineWidth: lineWidth(line, focus),
-        crosshairMarkerVisible: line.slug === focus,
+        color: lineColor(line, focus, hoverFocused, hidden),
+        lineWidth: lineWidth(line, focus, hoverFocused, hidden),
+        crosshairMarkerVisible: !hidden && line.slug === focus,
       });
       drawn.held?.applyOptions({
-        color: heldColor(line, focus),
-        lineWidth: lineWidth(line, focus),
+        color: heldColor(line, focus, hoverFocused, hidden),
+        lineWidth: lineWidth(line, focus, hoverFocused, hidden),
       });
     });
-  }, [focus, lines]);
+    placeTagsRef.current();
+  }, [focus, hiddenSlugs, hoverFocused, lines]);
 
   useLayoutEffect(() => {
     linesRef.current = lines;
@@ -739,6 +1167,7 @@ export function OverlayChart({
     setTip(
       buildTip(
         lines,
+        hiddenSlugs,
         day,
         rect.left + x,
         rect.top + point.y,
@@ -746,95 +1175,184 @@ export function OverlayChart({
         rect
       )
     );
-  }, [lines]);
+  }, [hiddenSlugs, lines]);
 
   const label = lines.map((line) => line.name).join(", ");
+  const cursorClass = panning
+    ? "cursor-grabbing"
+    : spaceHeld
+      ? "cursor-grab"
+      : selection
+        ? "cursor-col-resize"
+        : hoveringLine
+          ? "cursor-pointer"
+          : "cursor-crosshair";
 
   return (
     <div ref={wrapperRef} className="relative h-full w-full overflow-hidden overscroll-none">
       <div
         ref={containerRef}
-        className={`h-full w-full touch-none select-none overscroll-none ${
-          dragging ? "cursor-grabbing" : "cursor-crosshair"
-        }`}
+        className={`h-full w-full touch-none select-none overscroll-none ${cursorClass}`}
         role="img"
         aria-label={label ? `Overlaid ${label}` : "Overlay"}
       />
+      {selection ? (
+        <>
+          <div
+            aria-hidden
+            data-selection-band=""
+            style={{
+              left: selection.left,
+              width: Math.max(2, selection.right - selection.left),
+              height: selection.plotHeight,
+            }}
+            className="pointer-events-none absolute top-0 z-10 border-x border-[var(--wr-fg)]/45 bg-[var(--wr-fg)]/[0.11]"
+          />
+          {selection.delta || selection.prompt ? (
+            <div
+              aria-hidden
+              data-selection-readout=""
+              style={{ left: selection.readoutX }}
+              className="pointer-events-none absolute top-2 z-20 -translate-x-1/2 whitespace-nowrap rounded border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/95 px-2 py-1 font-mono text-[11px] leading-none text-[var(--wr-fg)] shadow-lg backdrop-blur-sm"
+            >
+              {selection.prompt && selection.right - selection.left < 6 ? (
+                <span className="text-[var(--wr-muted)]">{selection.prompt}</span>
+              ) : selection.delta ? (
+                <span className="inline-flex items-center gap-1.5">
+                  {selection.delta.seriesColor ? (
+                    <span
+                      className="size-1.5 shrink-0 rounded-full"
+                      style={{ background: selection.delta.seriesColor }}
+                    />
+                  ) : null}
+                  {selection.delta.seriesName ? (
+                    <span className="text-[var(--wr-muted)]">
+                      {selection.delta.seriesName}
+                    </span>
+                  ) : null}
+                  <span className="tabular-nums">{selection.delta.dateLabel}</span>
+                  {selection.delta.changeLabel ? (
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        selection.delta.direction === "up"
+                          ? "text-[#34d399]"
+                          : selection.delta.direction === "down"
+                            ? "text-[#fb4d5a]"
+                            : "text-[var(--wr-muted)]"
+                      }`}
+                    >
+                      {selection.delta.changeLabel}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      {showHint && !selection ? (
+        <div
+          ref={hintRef}
+          data-chart-hint=""
+          className="pointer-events-auto absolute bottom-8 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded border border-[var(--wr-border-bright)]/70 bg-[var(--wr-bg)]/85 px-2.5 py-1 font-mono text-[11px] text-[var(--wr-muted)] backdrop-blur-[3px] sm:inline-flex"
+        >
+          <span>Drag to zoom · Shift/Space + drag to pan · Click a line to hide</span>
+          <button
+            type="button"
+            onClick={dismissHint}
+            aria-label="Dismiss chart hint"
+            className="px-0.5 text-[var(--wr-dim)] transition-colors hover:text-[var(--wr-fg)]"
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
       <ul
         aria-hidden
         className="pointer-events-none absolute inset-y-0 right-1 z-[5] sm:right-2"
       >
-        {tags.map((tag) => (
-          <li
-            key={tag.slug}
-            data-edge-tag={tag.slug}
-            style={{ top: tag.y, background: tag.color }}
-            className={`absolute right-0 -translate-y-1/2 whitespace-nowrap rounded-sm px-1 font-mono text-[9px] font-semibold leading-[13px] tabular-nums text-[#070b10] sm:text-[10px] sm:leading-[14px] ${
-              tag.slug === focus || tag.slug === "buffett"
-                ? "z-10 opacity-100"
-                : "opacity-65"
-            }`}
-          >
-            {tag.value}
-          </li>
-        ))}
+        {tags.map((tag) => {
+          const isFocused = !tag.hidden && tag.slug === focus;
+          return (
+            <li
+              key={tag.slug}
+              data-edge-tag={tag.slug}
+              data-hidden={tag.hidden ? "true" : undefined}
+              data-focused={isFocused ? "true" : undefined}
+              style={
+                tag.hidden
+                  ? { top: tag.y, background: "#1b2432", color: "#64748b" }
+                  : { top: tag.y, background: tag.color }
+              }
+              className={`absolute right-0 -translate-y-1/2 whitespace-nowrap rounded-sm px-1 font-mono text-[9px] font-semibold leading-[13px] tabular-nums transition-opacity duration-100 sm:text-[10px] sm:leading-[14px] ${
+                tag.hidden
+                  ? "z-0 opacity-65 ring-1 ring-inset ring-white/10"
+                  : isFocused
+                    ? "z-20 text-[#070b10] opacity-100"
+                    : hoverFocused
+                      ? "z-10 text-[#070b10] opacity-40"
+                      : tag.slug === "buffett"
+                        ? "z-10 text-[#070b10] opacity-90"
+                        : "z-10 text-[#070b10] opacity-65"
+              }`}
+            >
+              {tag.value}
+            </li>
+          );
+        })}
       </ul>
       {tip && typeof document !== "undefined"
         ? createPortal(
             <div
               ref={tipRef}
-              role="tooltip"
-              data-overlay-tip=""
-              data-date={tip.day}
-              onClick={
-                tip.touch
-                  ? () => {
-                      tipDayRef.current = null;
-                      tipPointRef.current = null;
-                      touchPinnedRef.current = false;
-                      setTip(null);
-                      try {
-                        chartRef.current?.clearCrosshairPosition();
-                      } catch {
-                        /* ignore */
-                      }
-                    }
-                  : undefined
-              }
+              role="status"
               style={{ left: tip.left, top: tip.top, width: tip.width }}
-              className={`fixed z-[80] rounded-sm border border-[var(--wr-border-bright)] bg-[var(--wr-panel)]/95 px-2 py-1.5 font-mono text-[11px] leading-tight text-[var(--wr-fg)] shadow-lg backdrop-blur-sm ${
+              className={`fixed z-50 border border-[var(--wr-border-bright)] bg-[var(--wr-bg)]/95 px-2.5 py-2 font-mono text-[11px] leading-[15px] text-[var(--wr-fg)] backdrop-blur-sm ${
                 tip.touch ? "pointer-events-auto" : "pointer-events-none"
               }`}
             >
-              <p className="text-[10px] text-[var(--wr-dim)]">{tip.label}</p>
-              <ul
-                className={
-                  tip.twoCol
-                    ? "mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px]"
-                    : "mt-1"
-                }
-              >
-                {tip.rows.map((row) => (
-                  <li
-                    key={row.slug}
-                    className="flex items-baseline justify-between gap-2 whitespace-nowrap sm:gap-3"
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        aria-hidden
-                        className="size-1.5 shrink-0 rounded-full"
-                        style={{ background: row.color }}
-                      />
-                      {row.name}
-                    </span>
-                    <span
-                      className={`tabular-nums ${row.held ? "text-[var(--wr-dim)]" : ""}`}
-                      title={row.held ? "Last print, held flat" : undefined}
+              <p className="mb-1.5 text-[10px] tabular-nums text-[var(--wr-muted)]">
+                {tip.label}
+              </p>
+              <ul className={tip.twoCol ? "grid grid-cols-2 gap-x-3 gap-y-0.5" : "space-y-0.5"}>
+                {tip.rows.map((row) => {
+                  const isFocused = row.slug === focus;
+                  return (
+                    <li
+                      key={row.slug}
+                      data-tip-slug={row.slug}
+                      data-focused={isFocused ? "true" : undefined}
+                      className={`flex items-center justify-between gap-2 whitespace-nowrap ${
+                        isFocused
+                          ? "-mx-1 rounded-sm bg-white/[0.08] px-1 font-semibold text-[var(--wr-fg)]"
+                          : ""
+                      }`}
                     >
-                      {row.held ? `${row.value} ·held` : row.value}
-                    </span>
-                  </li>
-                ))}
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          aria-hidden
+                          className="size-1.5 shrink-0 rounded-full"
+                          style={{ background: row.color }}
+                        />
+                        <span
+                          className={
+                            isFocused ? "text-[var(--wr-fg)]" : "text-[var(--wr-muted)]"
+                          }
+                        >
+                          {row.name}
+                        </span>
+                      </span>
+                      <span
+                        className={`tabular-nums ${
+                          row.held && !isFocused ? "text-[var(--wr-dim)]" : ""
+                        }`}
+                        title={row.held ? "Last print, held flat" : undefined}
+                      >
+                        {row.held ? `${row.value} ·held` : row.value}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             </div>,
             document.body
@@ -870,6 +1388,43 @@ function resolveDayAtX(
     : (first.held.at(-1)?.date.slice(0, 10) ?? first.points.at(-1)?.date.slice(0, 10) ?? null);
 }
 
+function nearestLineAtPoint(
+  chart: IChartApi,
+  drawn: DrawnLine[],
+  lines: OverlayEntry[],
+  hidden: ReadonlySet<ReceiptSlug>,
+  localX: number,
+  localY: number,
+  width: number,
+  maxDistPx: number,
+  includeHidden: boolean
+): ReceiptSlug | null {
+  const day = resolveDayAtX(chart, localX, width, lines);
+  if (!day) return null;
+  let bestSlug: ReceiptSlug | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    const isHidden = hidden.has(line.slug);
+    if (isHidden && !includeHidden) continue;
+    const series = drawn[i];
+    if (!series || series.slug !== line.slug) continue;
+    const drawValue = interpolatedValueOn(line.points, line.held, day);
+    if (drawValue == null) continue;
+    const y = (series.solid ?? series.held)?.priceToCoordinate(drawValue);
+    if (y == null || !Number.isFinite(y)) continue;
+    const dist = Math.abs(y - localY);
+    if (dist > maxDistPx) continue;
+    const score = isHidden ? dist + 4 : dist;
+    if (score < bestScore) {
+      bestScore = score;
+      bestSlug = line.slug;
+    }
+  }
+  return bestSlug;
+}
+
 function syncCrosshair(
   chart: IChartApi,
   anchor: ISeriesApi<"Line"> | null,
@@ -888,39 +1443,62 @@ function syncCrosshair(
 
 function buildTip(
   lines: OverlayEntry[],
+  hidden: ReadonlySet<ReceiptSlug>,
   day: string,
   anchorX: number,
   anchorY: number,
   touch: boolean,
-  chartRect: DOMRect
+  chartRect?: DOMRect
 ): Tip | null {
-  const rows = hoverReadings(lines, day);
+  const rows = hoverReadings(lines, day, hidden);
   if (rows.length === 0) return null;
-  const twoCol = window.innerHeight <= 500 && rows.length > 4;
-  const width = twoCol
-    ? Math.min(324, window.innerWidth - 16)
-    : Math.min(204, window.innerWidth - 16);
-  const rowLines = twoCol ? Math.ceil(rows.length / 2) : rows.length;
-  const height = 18 + rowLines * (twoCol ? 15 : 16) + 14;
-  const maxLeft = Math.max(8, window.innerWidth - width - 8);
-  const maxTop = Math.max(8, window.innerHeight - height - 8);
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const maxWidth = Math.max(168, vw - 16);
+  const twoCol = touch && rows.length > 4 && vw >= 420;
+  const width = Math.min(twoCol ? 316 : 204, maxWidth);
+  const rowCount = twoCol ? Math.ceil(rows.length / 2) : rows.length;
+  const height = 34 + rowCount * 17;
 
   let left: number;
   let top: number;
 
-  if (touch) {
-    // Keep readout on the opposite side of the crosshair from the thumb so values stay readable.
-    const onRightHalf = anchorX > window.innerWidth / 2;
-    left = onRightHalf ? 8 : maxLeft;
-    if (onRightHalf && left + width + 10 > anchorX) {
-      left = Math.max(8, Math.min(maxLeft, anchorX - width - 12));
-    } else if (!onRightHalf && anchorX + 10 > left) {
-      left = Math.max(8, Math.min(maxLeft, anchorX + 12));
+  if (touch && chartRect) {
+    const minLeft = Math.max(8, chartRect.left + 8);
+    const maxLeft = Math.max(minLeft, Math.min(vw - width - 8, chartRect.right - width - 8));
+    const minTop = Math.max(8, chartRect.top + 8);
+    const maxTop = Math.max(minTop, Math.min(vh - height - 8, chartRect.bottom - height - 34));
+
+    const placeRight = anchorX - chartRect.left < chartRect.width * 0.5;
+    left = placeRight ? maxLeft : minLeft;
+    top = minTop;
+
+    const fingerClear = 36;
+    const overlapsFinger =
+      anchorX >= left - 16 &&
+      anchorX <= left + width + 16 &&
+      anchorY >= top - 16 &&
+      anchorY <= top + height + fingerClear;
+
+    if (overlapsFinger) {
+      const altLeft = placeRight ? minLeft : maxLeft;
+      const altOverlaps =
+        anchorX >= altLeft - 16 &&
+        anchorX <= altLeft + width + 16 &&
+        anchorY >= top - 16 &&
+        anchorY <= top + height + fingerClear;
+      if (!altOverlaps) {
+        left = altLeft;
+      } else {
+        top = Math.min(maxTop, Math.max(minTop, anchorY + 44));
+      }
     }
-    top = Math.max(8, Math.min(maxTop, chartRect.top + 6));
   } else {
+    const maxLeft = Math.max(8, vw - width - 8);
+    const maxTop = Math.max(8, vh - height - 8);
     left = anchorX + 14;
-    top = anchorY - height - 10;
+    top = anchorY - height - 16;
     if (left > maxLeft) left = anchorX - width - 14;
     if (left < 8) left = 8;
     if (top < 8) top = anchorY + 16;
@@ -934,6 +1512,7 @@ function buildTip(
 function edgeTags(
   lines: OverlayEntry[],
   drawn: DrawnLine[],
+  hidden: ReadonlySet<ReceiptSlug>,
   height: number,
   edgeDay: string | null
 ): EdgeTag[] {
@@ -951,6 +1530,7 @@ function edgeTags(
       color: line.color,
       value: reading.label,
       y,
+      hidden: hidden.has(line.slug),
     });
   });
   if (tags.length === 0) return [];
@@ -971,21 +1551,50 @@ function edgeTags(
   return tags;
 }
 
-function lineWidth(line: OverlayEntry, focus: ReceiptSlug): LineWidth {
+function lineWidth(
+  line: OverlayEntry,
+  focus: ReceiptSlug | null,
+  hoverFocused: boolean,
+  hidden: boolean
+): LineWidth {
+  if (hidden) return 1;
   if (line.slug === focus) return 3;
+  if (hoverFocused) return 1;
   if (line.slug === "buffett") return 2;
   return 1;
 }
 
-function lineColor(line: OverlayEntry, focus: ReceiptSlug): string {
+function lineColor(
+  line: OverlayEntry,
+  focus: ReceiptSlug | null,
+  hoverFocused: boolean,
+  hidden: boolean
+): string {
+  if (hidden) return withAlpha(line.color, 0.15);
   if (line.slug === focus) return withAlpha(line.color, 1);
+  if (hoverFocused) {
+    if (line.slug === "buffett") return withAlpha(line.color, 0.38);
+    if (line.slug === "fear") return withAlpha(line.color, 0.18);
+    return withAlpha(line.color, 0.28);
+  }
   if (line.slug === "buffett") return withAlpha(line.color, 0.85);
   if (line.slug === "fear") return withAlpha(line.color, 0.35);
   return withAlpha(line.color, 0.55);
 }
 
-function heldColor(line: OverlayEntry, focus: ReceiptSlug): string {
-  if (line.slug === focus) return withAlpha(line.color, 0.7);
+function heldColor(
+  line: OverlayEntry,
+  focus: ReceiptSlug | null,
+  hoverFocused: boolean,
+  hidden: boolean
+): string {
+  if (hidden) return withAlpha(line.color, 0.08);
+  if (line.slug === focus) return withAlpha(line.color, 0.75);
+  if (hoverFocused) {
+    if (line.slug === "buffett") return withAlpha(line.color, 0.22);
+    if (line.slug === "fear") return withAlpha(line.color, 0.1);
+    return withAlpha(line.color, 0.16);
+  }
   if (line.slug === "buffett") return withAlpha(line.color, 0.5);
   if (line.slug === "fear") return withAlpha(line.color, 0.2);
   return withAlpha(line.color, 0.35);
@@ -1006,7 +1615,7 @@ function setLine(series: ISeriesApi<"Line">, points: { date: string; value: numb
 
 function withAlpha(hex: string, alpha: number): string {
   const raw = hex.replace("#", "");
-  if (raw.length !== 6) return `rgba(232, 238, 246, ${alpha})`;
+  if (raw.length !== 6) return hex;
   const r = parseInt(raw.slice(0, 2), 16);
   const g = parseInt(raw.slice(2, 4), 16);
   const b = parseInt(raw.slice(4, 6), 16);
