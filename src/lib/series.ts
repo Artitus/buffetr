@@ -47,6 +47,17 @@ export function applyLiveSeries(
   return prev;
 }
 
+/**
+ * `base` up to the day before `tail` starts, then all of `tail`. Use when the
+ * two measure the same thing on different calendars, so their prints must not
+ * interleave.
+ */
+export function spliceSeries(base: SeriesPoint[], tail: SeriesPoint[]): SeriesPoint[] {
+  if (tail.length === 0) return base;
+  const start = tail[0].date;
+  return [...base.filter((point) => point.date < start), ...tail];
+}
+
 /** Union by day. `extra` wins when both series print the same day. */
 export function mergeSeries(base: SeriesPoint[], extra: SeriesPoint[]): SeriesPoint[] {
   if (extra.length === 0) return base;

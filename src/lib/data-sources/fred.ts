@@ -21,7 +21,6 @@ interface FredSeriesResponse {
 }
 
 export const FRED_SERIES = {
-  BUFFETT_INDICATOR: "DDDM01USA156NWDB",
   GDP: "GDP",
   SP500: "SP500",
   VIX: "VIXCLS",
@@ -82,16 +81,6 @@ export async function fetchFredSeries(
   }
 
   return fetchFredCsvSeries(seriesId, { startDate, endDate, limit });
-}
-
-export async function fetchBuffettIndicatorData(): Promise<
-  Array<{ date: string; ratio: number }>
-> {
-  const data = await fetchFredSeries(FRED_SERIES.BUFFETT_INDICATOR);
-  return data.map((d) => ({
-    date: d.date,
-    ratio: d.value,
-  }));
 }
 
 export async function fetchMortgageRate(): Promise<

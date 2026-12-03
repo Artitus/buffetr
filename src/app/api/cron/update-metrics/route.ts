@@ -10,6 +10,7 @@ import {
   fetchFearGreedIndex,
   fetchFredSeries,
   fetchBitcoinHistory,
+  fetchBuffettSeries,
   fetchMetalsLive,
   fetchPaxGoldHistory,
 } from "@/lib/data-sources";
@@ -27,7 +28,6 @@ type Point = {
 };
 
 const SEEDED: MetricType[] = [
-  "buffett_indicator",
   "m2_real",
   "cpi",
   "federal_debt",
@@ -44,7 +44,6 @@ const SEEDED: MetricType[] = [
 ];
 
 const FRED_TAILS: Array<[string, MetricType, string]> = [
-  ["buffett", "buffett_indicator", FRED_SERIES.BUFFETT_INDICATOR],
   ["mortgage", "mortgage_rate", FRED_SERIES.MORTGAGE_30Y],
   ["homePrice", "home_price_index", FRED_SERIES.HOME_PRICE_INDEX],
   ["sp500", "sp500", FRED_SERIES.SP500],
@@ -246,6 +245,20 @@ export async function GET(request: Request) {
         await storeTail(label, metricType, points, watermark, results);
       })
     );
+
+    // Whole series every run: Z.1 revises past quarters and the nowcast tail
+    // re-anchors when a new quarter lands.
+    const buffett = await fetchBuffettSeries();
+    if (buffett.length > 0) {
+      const success = await storePoints("buffett_indicator", buffett);
+      results.buffett = {
+        success,
+        count: buffett.length,
+        error: success ? undefined : "Upsert failed",
+      };
+    } else {
+      results.buffett = { success: false, count: 0, error: "No Z.1/GDP read" };
+    }
 
     const cpiWatermark = watermarks.get("cpi") ?? null;
     const cpiStart = cpiWatermark

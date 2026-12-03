@@ -6,7 +6,7 @@
 
 import type { MetricType } from "@/lib/supabase";
 import {
-  fetchBuffettIndicatorData,
+  fetchBuffettSeries,
   fetchMortgageRate,
   fetchHomePriceIndex,
   fetchSP500,
@@ -113,14 +113,8 @@ async function livePoints(
 ): Promise<Array<{ date: string; value: number; metadata?: Record<string, unknown> }> | null> {
   switch (metricType) {
     case "buffett_indicator": {
-      const data = await withTimeout(fetchBuffettIndicatorData(), 7000);
-      return data
-        ? data.map((d) => ({
-            date: d.date,
-            value: d.ratio,
-            metadata: { note: "FRED DDDM01USA156NWDB (typically annual)" },
-          }))
-        : null;
+      const data = await withTimeout(fetchBuffettSeries(), 7000);
+      return data?.length ? data : null;
     }
     case "mortgage_rate":
       return withTimeout(fetchMortgageRate(), 7000);
