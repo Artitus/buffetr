@@ -65,7 +65,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: { default: "Buffett Indicator Today · Buffetr", template: "%s · Buffetr" },
   description:
-    "Live Buffett Indicator: US stock market cap to GDP. Cheap, fine, hot, or cooked.",
+    "US stock market cap to GDP ratio (Buffett Indicator) with historical macro overlays.",
   applicationName: SITE_NAME,
   authors: [{ name: SITE_NAME, url: SITE_URL }],
   creator: SITE_NAME,

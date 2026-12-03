@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Buffetr: the Buffett Indicator, live",
+    name: "Buffetr: Buffett Indicator",
     short_name: "Buffetr",
-    description: "Live Buffett Indicator: US stock market cap to GDP. Cheap, fine, hot, or cooked.",
+    description: "US stock market cap to GDP ratio (Buffett Indicator) with historical macro overlays.",
     start_url: "/",
     scope: "/",
     display: "standalone",

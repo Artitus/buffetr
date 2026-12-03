@@ -17,9 +17,9 @@ function intro(buffett: Reading): string[] {
   return [
     "# Buffetr",
     "",
-    `> The Buffett Indicator (US stock market cap divided by US GDP), live, on one full-screen board next to bitcoin, home prices, national debt, gold, crypto fear and greed, the 10Y-2Y yield curve and the 30-year mortgage rate. Buffett Indicator today: ${nowLine(METRIC_PAGES[0], buffett)}.`,
+    `> Live Buffett Indicator (US stock market cap divided by US GDP) with overlays for Bitcoin, Case-Shiller US home prices, US federal debt, gold, Crypto Fear & Greed, 10Y-2Y Treasury spread, and 30-year mortgage rate. Current reading: ${nowLine(METRIC_PAGES[0], buffett)}.`,
     "",
-    "Bands: under 75% cheap, 75-100% fine, 100-140% hot, over 140% cooked. Values update daily. Not investment advice.",
+    "Bands: <75% CHEAP, 75-100% FINE, 100-140% HOT, >140% COOKED. Updated daily.",
   ];
 }
 
@@ -30,7 +30,7 @@ export async function llmsTxt(): Promise<string> {
     "",
     "## Board",
     "",
-    `- [Buffetr board](${SITE_URL}/): the live board. Add ?m=<slug> to focus a metric (slugs: ${METRIC_PAGES.map((p) => p.slug).join(", ")}).`,
+    `- [Buffetr](${SITE_URL}/): live chart. Append ?m=<slug> to focus a series (${METRIC_PAGES.map((p) => p.slug).join(", ")}).`,
     "",
     "## Metrics",
     "",
@@ -46,7 +46,7 @@ export async function llmsTxt(): Promise<string> {
     "",
     "## Optional",
     "",
-    `- [llms-full.txt](${SITE_URL}/llms-full.txt): every page's text, stats and FAQ in one file.`,
+    `- [llms-full.txt](${SITE_URL}/llms-full.txt): full metric summaries, stats, and FAQ.`,
     "",
   ];
   return lines.join("\n");
@@ -58,14 +58,14 @@ export async function llmsFullTxt(): Promise<string> {
   for (const [p, r] of all) {
     out.push(`## ${p.h1}`, "", `URL: ${absolute(p.path)}`, `Board: ${SITE_URL}/?m=${p.slug}`, `Unit: ${p.unit}`, "");
     out.push(`Now: ${nowLine(p, r)}`);
-    if (r.yearAgo) out.push(`A year ago: ${displayNumber(p.metric, r.yearAgo.value)} (${r.yearAgo.date})`);
+    if (r.yearAgo) out.push(`1Y ago: ${displayNumber(p.metric, r.yearAgo.value)} (${r.yearAgo.date})`);
     if (r.high) out.push(`Record high: ${displayNumber(p.metric, r.high.value)} (${r.high.date})`);
     if (r.low) out.push(`Record low: ${displayNumber(p.metric, r.low.value)} (${r.low.date})`);
     if (r.first && r.latest) out.push(`History: ${r.first.date} to ${r.latest.date}`);
     out.push("", ...p.lines, "");
     out.push(`Sources: ${p.source.map((s) => `${s.label} <${s.url}>`).join("; ")}`, "");
     if (p.slug === "buffett") {
-      out.push("### Questions", "");
+      out.push("### FAQ", "");
       for (const e of buffettFaq(r)) out.push(`Q: ${e.q}`, `A: ${e.a}`, "");
     }
   }

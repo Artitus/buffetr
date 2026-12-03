@@ -53,20 +53,6 @@ const DAY_GAP = 4;
 const WEEK_MIN = 7;
 const WEEK_MAX = 14;
 
-const UP = [
-  "Somebody lit the stove.",
-  "Elevator, no stairs.",
-  "Grab the mitts.",
-  "Up and to the right, loudly.",
-];
-
-const DOWN = [
-  "Floor is lava.",
-  "Stairs, no elevator.",
-  "Somebody pulled the plug.",
-  "Gravity sent a receipt.",
-];
-
 function daysBetween(from: string, to: string): number {
   return Math.round(
     (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000
@@ -87,12 +73,6 @@ function formatChange(unit: Threshold["unit"], change: number): string {
   return `${sign}${Math.round(size)} pts`;
 }
 
-function pick(list: string[], seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  return list[Math.abs(hash) % list.length];
-}
-
 function moveLine(
   name: string,
   metric: MetricType,
@@ -100,18 +80,16 @@ function moveLine(
   unit: Threshold["unit"],
   value: number,
   previous: number,
-  change: number,
-  id: string
+  change: number
 ): string {
   const number = stickerNumber(metric, value);
   if (kind === "band") {
     const now = verdictFromBuffett(value).word;
     const was = verdictFromBuffett(previous).word;
-    return `${name} ${number}. ${now}. Was ${was}. ${pick(value > previous ? UP : DOWN, id)}`;
+    return `${name} ${number}. ${now}. Was ${was}.`;
   }
   const span = kind === "day" ? "in a day" : "in a week";
-  const quip = pick(change >= 0 ? UP : DOWN, id);
-  return `${name} ${number}. ${formatChange(unit, change)} ${span}. ${quip}`;
+  return `${name} ${number}. ${formatChange(unit, change)} ${span}.`;
 }
 
 function build(
@@ -134,7 +112,7 @@ function build(
     value: point.value,
     previous,
     change,
-    line: moveLine(name, metric, kind, unit, point.value, previous, change, id),
+    line: moveLine(name, metric, kind, unit, point.value, previous, change),
     url: `${ALERT_SITE}/?m=${slug}`,
   };
 }

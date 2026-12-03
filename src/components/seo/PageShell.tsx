@@ -4,7 +4,7 @@ import type { ReceiptSlug } from "@/lib/verdict";
 
 export function ReceiptsNav({ current }: { current?: ReceiptSlug }) {
   return (
-    <nav aria-label="Receipts" className="font-mono text-sm">
+    <nav aria-label="Metrics" className="font-mono text-sm">
         <ul className="flex flex-wrap gap-x-4 gap-y-1">
         {METRIC_PAGES.map((page) => (
           <li key={page.slug}>
@@ -46,9 +46,6 @@ export function PageShell({
       <main className="mx-auto max-w-2xl px-5 py-8">{children}</main>
       <footer className="mx-auto max-w-2xl border-t border-[var(--wr-border)] px-5 py-6">
         <ReceiptsNav current={current} />
-        <p className="mt-4 font-mono text-[11px] text-[var(--wr-dim)]">
-          Not advice. Just the number.
-        </p>
       </footer>
     </div>
   );

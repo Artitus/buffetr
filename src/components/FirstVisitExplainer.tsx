@@ -12,7 +12,7 @@ const BANDS: ReadonlyArray<{ range: string; word: string; color: string }> = [
 ];
 
 const DESKTOP_GESTURES: ReadonlyArray<[string, string]> = [
-  ["Drag", "zoom a range"],
+  ["Drag", "zoom range"],
   ["Shift / Space + drag", "pan"],
   ["Wheel", "zoom"],
   ["Double-click", "reset"],
@@ -25,7 +25,7 @@ const MOBILE_GESTURES: ReadonlyArray<[string, string]> = [
   ["1-finger drag", "pan"],
   ["Long-press + drag", "select range"],
   ["Double-tap", "reset"],
-  ["Lines pill", "legend, hide & solo"],
+  ["Lines", "legend, hide, solo"],
 ];
 
 export function FirstVisitExplainer({
@@ -67,21 +67,16 @@ export function FirstVisitExplainer({
     >
       <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded border border-[var(--wr-border-bright)] bg-[var(--wr-panel)] p-4 text-[var(--wr-fg)] shadow-2xl sm:p-5">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--wr-dim)]">
-              Buffetr · Quick Read
-            </p>
-            <h2
-              id="explainer-title"
-              className="mt-0.5 text-lg font-bold tracking-tight sm:text-xl"
-            >
-              One ratio, seven receipts.
-            </h2>
-          </div>
+          <h2
+            id="explainer-title"
+            className="text-lg font-bold tracking-tight sm:text-xl"
+          >
+            Buffett Indicator
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close guide"
+            aria-label="Close"
             data-explainer-close=""
             className="inline-flex size-8 shrink-0 touch-manipulation items-center justify-center rounded-sm border border-[var(--wr-border)] text-[var(--wr-muted)] transition-colors hover:border-[var(--wr-border-bright)] hover:text-[var(--wr-fg)]"
           >
@@ -92,9 +87,7 @@ export function FirstVisitExplainer({
         <div className="mt-3 space-y-3 font-mono text-[11.5px] leading-relaxed text-[var(--wr-muted)] sm:text-xs">
           <div className="rounded-sm border border-[var(--wr-border)] bg-[var(--wr-bg)]/80 px-3 py-2.5">
             <p className="text-[var(--wr-fg)]">
-              The big number is the{" "}
-              <span className="font-semibold">Buffett Indicator</span>: US stock
-              market cap divided by GDP. The word is its band.
+              US stock market cap divided by US GDP.
             </p>
             <dl className="mt-2 grid grid-cols-4 gap-1.5 text-center text-[10px] leading-tight">
               {BANDS.map((band) => (
@@ -117,9 +110,8 @@ export function FirstVisitExplainer({
           </div>
 
           <p>
-            The other seven lines—BTC, houses, debt, gold, fear, 10Y-2Y, and
-            mortgage—are scaled overlays on the same timeline so you can compare
-            cycles side by side. Tap any box below to put its print up top.
+            Other series are normalized to the same scale for comparison. Click
+            a tile below to focus it.
           </p>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -163,7 +155,7 @@ export function FirstVisitExplainer({
 
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-[var(--wr-border)] pt-3">
           <p className="font-mono text-[10px] text-[var(--wr-dim)]">
-            Not advice. Reopen anytime via{" "}
+            Reopen via{" "}
             <span className="inline-flex size-4 items-center justify-center rounded-full border border-[var(--wr-dim)] text-[9px] text-[var(--wr-muted)]">
               ?
             </span>
@@ -176,7 +168,7 @@ export function FirstVisitExplainer({
             className="min-h-[36px] shrink-0 touch-manipulation rounded-sm px-3.5 py-1.5 font-mono text-xs font-semibold text-[#070b10] transition-opacity hover:opacity-90 active:opacity-80"
             style={{ background: accentColor }}
           >
-            Got it
+            Close
           </button>
         </div>
       </div>

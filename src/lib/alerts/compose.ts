@@ -32,7 +32,7 @@ export function composeRssFeed(moves: FeedMove[], now = new Date()): string {
   <channel>
     <title>Buffetr alerts</title>
     <link>${ALERT_SITE}</link>
-    <description>Big moves on the Buffetr receipts.</description>
+    <description>Daily and weekly threshold moves across Buffetr indicators.</description>
     <language>en-us</language>
     <atom:link href="${ALERT_SITE}/api/alerts/rss" rel="self" type="application/rss+xml"/>
     <lastBuildDate>${now.toUTCString()}</lastBuildDate>
