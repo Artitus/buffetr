@@ -1,7 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
-import { headers } from "next/headers";
-import { parseSlug } from "@/lib/verdict";
+import { SITE_NAME, SITE_URL } from "@/lib/seo/site";
 import "./globals.css";
 
 // Bundled files. next/font/google asks Google at build time, and an
@@ -60,49 +59,31 @@ const ibmPlexMono = localFont({
   display: "swap",
 });
 
-const SITE = "https://buffetr.vercel.app";
-const DESCRIPTION = "Buffett. Cheap, Fine, Hot, Cooked.";
+export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
+  title: { default: "Buffett Indicator Today · Buffetr", template: "%s · Buffetr" },
+  description:
+    "Live Buffett Indicator: US stock market cap to GDP. Cheap, fine, hot, or cooked.",
+  applicationName: SITE_NAME,
+  authors: [{ name: SITE_NAME, url: SITE_URL }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  formatDetection: { telephone: false },
+  robots: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1 },
+  openGraph: { siteName: SITE_NAME, locale: "en_US", type: "website" },
+  twitter: { card: "summary_large_image" },
+  verification: process.env.GOOGLE_SITE_VERIFICATION
+    ? { google: process.env.GOOGLE_SITE_VERIFICATION }
+    : undefined,
+  other: process.env.BING_SITE_VERIFICATION
+    ? { "msvalidate.01": process.env.BING_SITE_VERIFICATION }
+    : undefined,
+};
 
-export async function generateMetadata(): Promise<Metadata> {
-  const h = await headers();
-  const slug = parseSlug(h.get("x-buffetr-m"));
-  const image = `/og?m=${slug}`;
-
-  return {
-    metadataBase: new URL(SITE),
-    title: "Buffetr",
-    description: DESCRIPTION,
-    keywords: [
-      "Buffetr",
-      "Buffett",
-      "BTC",
-      "Houses",
-      "Debt",
-      "Gold",
-      "Fear",
-      "Yield curve",
-      "Mortgage rate",
-      "Cheap",
-      "Fine",
-      "Hot",
-      "Cooked",
-    ],
-    authors: [{ name: "Buffetr" }],
-    openGraph: {
-      title: "Buffetr",
-      description: DESCRIPTION,
-      type: "website",
-      url: slug === "buffett" ? SITE : `${SITE}/?m=${slug}`,
-      images: [{ url: image, width: 1200, height: 630, alt: "Buffetr" }],
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: "Buffetr",
-      description: DESCRIPTION,
-      images: [image],
-    },
-  };
-}
+export const viewport: Viewport = {
+  themeColor: "#070b10",
+  colorScheme: "dark",
+};
 
 export default function RootLayout({
   children,
