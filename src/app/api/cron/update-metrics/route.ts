@@ -11,8 +11,10 @@ import {
   fetchFredSeries,
   fetchBitcoinHistory,
   fetchBuffettSeries,
-  fetchMetalsLive,
+  fetchMetalsPrices,
   fetchPaxGoldHistory,
+  mapWithConcurrency,
+  type FredFetchOptions,
 } from "@/lib/data-sources";
 import { loadHistoricalSeed } from "@/lib/seed/load-historical";
 import { recordMoves } from "@/lib/alerts/store";
@@ -20,6 +22,14 @@ import { recordMoves } from "@/lib/alerts/store";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+
+const CRON_FRED_CONCURRENCY = 2;
+const CRON_FRED_OPTIONS: FredFetchOptions = {
+  timeoutMs: 15_000,
+  retries: 1,
+  noCache: true,
+};
+const METALS_TIMEOUT_MS = 15_000;
 
 type SeriesResult = { success: boolean; count: number; error?: string };
 type Point = {
@@ -233,23 +243,37 @@ export async function GET(request: Request) {
       watermarks.set(metricType, await getLatestRecordedAt(metricType));
     }
 
-    await Promise.all(
-      FRED_TAILS.map(async ([label, metricType, seriesId]) => {
+    await mapWithConcurrency(
+      FRED_TAILS,
+      CRON_FRED_CONCURRENCY,
+      async ([label, metricType, seriesId]) => {
         const watermark = watermarks.get(metricType) ?? null;
         const start = watermark ?? shiftDays(todayUtc(), -120);
-        const points = byDay(
-          await fetchFredSeries(seriesId, start)
-        ).map((point) => ({
+        const raw = await fetchFredSeries(
+          seriesId,
+          start,
+          undefined,
+          10000,
+          CRON_FRED_OPTIONS
+        );
+        if (raw.length === 0) {
+          results[label] = { success: false, count: 0, error: "Empty FRED read" };
+          return;
+        }
+        const points = byDay(raw).map((point) => ({
           ...point,
-          metadata: { source: "fred_csv" },
+          metadata: { source: process.env.FRED_API_KEY?.trim() ? "fred_api" : "fred_csv" },
         }));
         await storeTail(label, metricType, points, watermark, results);
-      })
+      }
     );
 
     // Whole series every run: Z.1 revises past quarters and the nowcast tail
     // re-anchors when a new quarter lands.
-    const buffett = await fetchBuffettSeries();
+    const buffett = await fetchBuffettSeries("1970-01-01", {
+      ...CRON_FRED_OPTIONS,
+      concurrency: CRON_FRED_CONCURRENCY,
+    });
     if (buffett.length > 0) {
       const success = await storePoints("buffett_indicator", buffett);
       results.buffett = {
@@ -265,8 +289,19 @@ export async function GET(request: Request) {
     const cpiStart = cpiWatermark
       ? shiftDays(cpiWatermark, -400)
       : shiftDays(todayUtc(), -500);
-    const cpi = withYoy(byDay(await fetchFredSeries(FRED_SERIES.CPI, cpiStart)));
-    await storeTail("cpi", "cpi", cpi, cpiWatermark, results);
+    const rawCpi = await fetchFredSeries(
+      FRED_SERIES.CPI,
+      cpiStart,
+      undefined,
+      10000,
+      CRON_FRED_OPTIONS
+    );
+    if (rawCpi.length === 0) {
+      results.cpi = { success: false, count: 0, error: "Empty FRED read" };
+    } else {
+      const cpi = withYoy(byDay(rawCpi));
+      await storeTail("cpi", "cpi", cpi, cpiWatermark, results);
+    }
 
     const capeWatermark = watermarks.get("cape") ?? null;
     const cape = byDay(await fetchCapeHistory()).map((point) => ({
@@ -293,20 +328,23 @@ export async function GET(request: Request) {
     }));
     await storeTail("gold", "gold", gold, goldWatermark, results);
 
-    const spot = await withTimeout(fetchMetalsLive(), 5000);
+    const spot = await withTimeout(
+      fetchMetalsPrices(METALS_TIMEOUT_MS),
+      METALS_TIMEOUT_MS
+    );
     if (spot) {
       const spotDay = spot.timestamp.toISOString().slice(0, 10);
       await storeTail(
         "silver",
         "silver",
-        [{ date: spotDay, value: spot.silver, metadata: { source: "metals" } }],
+        [{ date: spotDay, value: spot.silver, metadata: { source: spot.source } }],
         watermarks.get("silver") ?? null,
         results
       );
       await storeTail(
         "goldSpot",
         "gold",
-        [{ date: spotDay, value: spot.gold, metadata: { source: "metals" } }],
+        [{ date: spotDay, value: spot.gold, metadata: { source: spot.source } }],
         goldWatermark,
         results
       );
@@ -338,6 +376,11 @@ export async function GET(request: Request) {
 
     const anySuccess = Object.values(results).some((result) => result.success);
     const alerts = await recordMoves();
+
+    console.log(
+      "Cron update-metrics summary:",
+      JSON.stringify({ anySuccess, results, alerts })
+    );
 
     return NextResponse.json({
       success: anySuccess,

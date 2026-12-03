@@ -2,12 +2,19 @@
  * FRED API Client
  * Federal Reserve Economic Data — free access to economic data
  * API Key: https://fred.stlouisfed.org/docs/api/api_key.html
- * Falls back to keyless fredgraph.csv when FRED_API_KEY is unset.
+ * Uses api.stlouisfed.org when FRED_API_KEY is set; falls back to keyless fredgraph.csv.
  */
 
 import { fetchFredCsvSeries } from "./fred-csv";
 
 const FRED_API_BASE = "https://api.stlouisfed.org/fred";
+const DEFAULT_API_TIMEOUT_MS = 10_000;
+
+export interface FredFetchOptions {
+  timeoutMs?: number;
+  retries?: number;
+  noCache?: boolean;
+}
 
 interface FredObservation {
   realtime_start: string;
@@ -39,48 +46,127 @@ export const FRED_SERIES = {
   CREDIT_SPREAD: "BAA10Y",
 } as const;
 
-export async function fetchFredSeries(
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Run async work over `items` with at most `concurrency` in flight at once. */
+export async function mapWithConcurrency<T, R>(
+  items: ReadonlyArray<T>,
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+  const results = new Array<R>(items.length);
+  let next = 0;
+
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index], index);
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results;
+}
+
+async function fetchFromFredApi(
   seriesId: string,
+  apiKey: string,
   startDate?: string,
   endDate?: string,
-  limit: number = 10000
-): Promise<Array<{ date: string; value: number }>> {
-  const apiKey = process.env.FRED_API_KEY;
+  limit: number = 10000,
+  options?: FredFetchOptions
+): Promise<Array<{ date: string; value: number }> | null> {
+  const params = new URLSearchParams({
+    series_id: seriesId,
+    api_key: apiKey,
+    file_type: "json",
+    sort_order: "asc",
+    limit: limit.toString(),
+  });
 
-  if (apiKey) {
-    const params = new URLSearchParams({
-      series_id: seriesId,
-      api_key: apiKey,
-      file_type: "json",
-      sort_order: "asc",
-      limit: limit.toString(),
-    });
+  if (startDate) params.append("observation_start", startDate);
+  if (endDate) params.append("observation_end", endDate);
 
-    if (startDate) params.append("observation_start", startDate);
-    if (endDate) params.append("observation_end", endDate);
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
+  const maxRetries = Math.max(0, options?.retries ?? 0);
+  const totalAttempts = maxRetries + 1;
 
+  for (let attempt = 0; attempt < totalAttempts; attempt++) {
     try {
+      const fetchInit: RequestInit & { next?: { revalidate: number } } = {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      };
+      if (options?.noCache) {
+        fetchInit.cache = "no-store";
+      } else {
+        fetchInit.next = { revalidate: 3600 };
+      }
+
       const response = await fetch(
         `${FRED_API_BASE}/series/observations?${params}`,
-        { next: { revalidate: 3600 } }
+        fetchInit
       );
 
       if (response.ok) {
         const data: FredSeriesResponse = await response.json();
-        return data.observations
+        return (data.observations ?? [])
           .filter((obs) => obs.value !== ".")
           .map((obs) => ({
             date: obs.date,
             value: parseFloat(obs.value),
-          }));
+          }))
+          .filter((obs) => Number.isFinite(obs.value));
       }
-      console.warn(`FRED API ${response.status} for ${seriesId}; trying CSV`);
+
+      const retryable = response.status === 429 || response.status >= 500;
+      console.warn(`FRED API ${response.status} for ${seriesId}`);
+      if (!retryable) break;
     } catch (error) {
       console.error(`Error fetching FRED API ${seriesId}:`, error);
     }
+
+    if (attempt + 1 < totalAttempts) {
+      await sleep(1000 * (attempt + 1));
+    }
   }
 
-  return fetchFredCsvSeries(seriesId, { startDate, endDate, limit });
+  return null;
+}
+
+export async function fetchFredSeries(
+  seriesId: string,
+  startDate?: string,
+  endDate?: string,
+  limit: number = 10000,
+  options?: FredFetchOptions
+): Promise<Array<{ date: string; value: number }>> {
+  const apiKey = process.env.FRED_API_KEY?.trim();
+
+  if (apiKey) {
+    const observations = await fetchFromFredApi(
+      seriesId,
+      apiKey,
+      startDate,
+      endDate,
+      limit,
+      options
+    );
+    if (observations !== null) return observations;
+    console.warn(`FRED API failed for ${seriesId}; trying CSV fallback`);
+  }
+
+  return fetchFredCsvSeries(seriesId, {
+    startDate,
+    endDate,
+    limit,
+    timeoutMs: options?.timeoutMs,
+    retries: options?.retries,
+    noCache: options?.noCache,
+  });
 }
 
 export async function fetchMortgageRate(): Promise<
