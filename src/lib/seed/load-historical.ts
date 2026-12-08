@@ -23,6 +23,8 @@ const LOADERS: Partial<
   cape: () => import("./historical/cape.json"),
   bitcoin: () => import("./historical/bitcoin.json"),
   fear_greed: () => import("./historical/fear_greed.json"),
+  datacenter_spend: () => import("./historical/datacenter_spend.json"),
+  anthropic_stock: () => import("./historical/anthropic_stock.json"),
 };
 
 export async function loadHistoricalSeed(

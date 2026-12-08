@@ -60,6 +60,8 @@ export const METRIC_TYPES = [
   "fear_greed",
   "yield_curve",
   "credit_spread",
+  "datacenter_spend",
+  "anthropic_stock",
 ] as const;
 
 export type MetricType = (typeof METRIC_TYPES)[number];

@@ -53,6 +53,8 @@ CREATE POLICY "metrics_public_read" ON metrics
 -- fear_greed         — Crypto Fear & Greed (0-100)
 -- yield_curve        — 10Y–2Y Treasury spread (pp)
 -- credit_spread      — Baa–10Y credit spread (pp)
+-- datacenter_spend   — US private data center construction spending ($M, SAAR)
+-- anthropic_stock    — Anthropic, PBC Nasdaq: ANT closing price (USD)
 
 -- Big moves detected by the daily cron. Feeds /api/alerts/rss and, when enabled, X.
 -- id = '<slug>:<kind>:<YYYY-MM-DD>' so re-detection never duplicates.

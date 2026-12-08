@@ -22,6 +22,8 @@ import {
   fetchFearGreedIndex,
   fetchCapeHistory,
   fetchMetalsPrices,
+  fetchDatacenterSpending,
+  fetchAnthropicStock,
 } from "@/lib/data-sources";
 import { loadHistoricalSeed } from "@/lib/seed/load-historical";
 
@@ -198,6 +200,10 @@ async function livePoints(
     }
     case "cape":
       return withTimeout(fetchCapeHistory(), 8000);
+    case "datacenter_spend":
+      return withTimeout(fetchDatacenterSpending(), 8000);
+    case "anthropic_stock":
+      return withTimeout(fetchAnthropicStock(), 8000);
     default:
       return null;
   }

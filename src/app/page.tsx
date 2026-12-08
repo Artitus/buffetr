@@ -20,8 +20,8 @@ export async function generateMetadata(): Promise<Metadata> {
     ? `Buffett Indicator Today: ${number}${word ? ` (${word})` : ""} · Buffetr`
     : "Buffett Indicator Today · Buffetr";
   const description = now
-    ? `US stock market cap to GDP: ${number} as of ${formatDay(now.date)}${word ? ` (${word})` : ""}. Overlaid with Bitcoin, US home prices, federal debt, gold, Crypto Fear & Greed, 10Y-2Y yield curve, and 30-year mortgage rates.`
-    : "US stock market cap to GDP overlaid with Bitcoin, US home prices, federal debt, gold, Crypto Fear & Greed, 10Y-2Y yield curve, and 30-year mortgage rates.";
+    ? `US stock market cap to GDP: ${number} as of ${formatDay(now.date)}${word ? ` (${word})` : ""}. Overlaid with Bitcoin, US home prices, federal debt, gold, Crypto Fear & Greed, 10Y-2Y yield curve, 30-year mortgage rates, US data center construction spending, and Anthropic stock (ANT).`
+    : "US stock market cap to GDP overlaid with Bitcoin, US home prices, federal debt, gold, Crypto Fear & Greed, 10Y-2Y yield curve, 30-year mortgage rates, US data center construction spending, and Anthropic stock (ANT).";
   const image = `/og?m=${slug}`;
   const alt = `${receiptBySlug(slug).name} on Buffetr`;
   const url = `${SITE_URL}/`;

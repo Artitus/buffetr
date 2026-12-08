@@ -747,8 +747,8 @@ export function Board({
         </div>
       </section>
 
-      <section className="grid shrink-0 grid-cols-4 gap-px border-t border-[var(--wr-border)] bg-[var(--wr-border)] lg:grid-cols-8 short:grid-cols-8">
-        {RECEIPTS.map((receipt) => {
+      <section className="grid shrink-0 grid-cols-4 gap-px border-t border-[var(--wr-border)] bg-[var(--wr-border)] sm:grid-cols-5 lg:grid-cols-10 short:grid-cols-10">
+        {RECEIPTS.map((receipt, index) => {
           const points = series[receipt.metric] ?? EMPTY_SERIES;
           const value = points.at(-1)?.value ?? null;
           const number = value == null ? "—" : stickerNumber(receipt.metric, value);
@@ -760,6 +760,7 @@ export function Board({
           const isHidden = hiddenSlugs.has(receipt.slug);
           const isFocused = !isHidden && focusedSlug === receipt.slug;
           const accent = colorBySlug.get(receipt.slug);
+          const mobileSpan = index >= 8 ? "col-span-2 sm:col-span-1 short:col-span-1" : "";
           return (
             <div
               key={receipt.slug}
@@ -777,7 +778,7 @@ export function Board({
               onMouseLeave={() => {
                 setHoveredSlug((cur) => (cur === receipt.slug ? null : cur));
               }}
-              className={`relative flex min-h-[52px] min-w-0 flex-col items-start justify-center px-2 py-2 text-left font-mono tabular-nums transition-colors duration-100 sm:min-h-0 sm:px-3.5 sm:py-2.5 short:min-h-0 short:px-1.5 short:py-1 ${
+              className={`relative flex min-h-[48px] min-w-0 flex-col items-start justify-center px-2 py-1.5 text-left font-mono tabular-nums transition-colors duration-100 sm:min-h-0 sm:px-3 sm:py-2.5 lg:px-2.5 xl:px-3.5 short:min-h-0 short:px-1.5 short:py-1 ${mobileSpan} ${
                 isFocused
                   ? "bg-white/[0.14] text-[var(--wr-fg)]"
                   : selected
@@ -799,7 +800,7 @@ export function Board({
                       : "hover:text-[var(--wr-muted)]"
                 }`}
               >
-                <span className="flex w-full items-center gap-1 pr-4 text-[9.5px] uppercase tracking-[0.06em] sm:gap-1.5 sm:pr-5 sm:text-[10px] sm:tracking-[0.14em] short:pr-4 short:text-[8.5px] short:tracking-[0.04em]">
+                <span className="flex w-full items-center gap-1 pr-4 text-[9.5px] uppercase tracking-[0.06em] sm:gap-1.5 sm:pr-5 sm:text-[10px] sm:tracking-[0.12em] lg:tracking-[0.08em] xl:tracking-[0.12em] short:pr-4 short:text-[8.5px] short:tracking-[0.04em]">
                   {accent ? (
                     <span
                       aria-hidden
@@ -809,12 +810,12 @@ export function Board({
                   ) : null}
                   <span className="min-w-0 truncate">{receipt.name}</span>
                 </span>
-                <span className="whitespace-nowrap text-[13px] leading-tight sm:text-base short:text-[11px]">
+                <span className="whitespace-nowrap text-[13px] leading-tight sm:text-sm xl:text-base short:text-[11px]">
                   {number}
                   {arrow ? <span aria-hidden> {arrow}</span> : null}
                 </span>
               </button>
-              <span className="absolute right-1 top-1.5 flex leading-none sm:right-2 sm:top-2 short:right-1 short:top-1">
+              <span className="absolute right-1 top-1.5 flex leading-none sm:right-2 sm:top-2 lg:right-1.5 xl:right-2 short:right-1 short:top-1">
                 <MetricInfo label={receipt.name} note={METRIC_NOTES[receipt.slug]} />
               </span>
             </div>

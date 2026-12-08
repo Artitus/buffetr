@@ -24,6 +24,7 @@ export function formatMetricValue(type: MetricType, value: number): string {
     case "federal_debt":
     case "federal_interest":
     case "margin_debt":
+    case "datacenter_spend":
       return value >= 1_000_000
         ? `${(value / 1_000_000).toFixed(2)}T`
         : value >= 1_000
