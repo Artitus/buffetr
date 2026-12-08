@@ -82,8 +82,8 @@ export function displayNumber(metric: MetricType, value: number | null | undefin
   if (value == null || !Number.isFinite(value)) return "—";
   const n = stickerNumber(metric, value);
   if (metric === "buffett_indicator") return `${n}%`;
-  if (metric === "bitcoin" || metric === "gold") return `$${n}`;
-  if (metric === "federal_debt") return `$${n}`;
+  if (metric === "bitcoin" || metric === "gold" || metric === "anthropic_stock") return `$${n}`;
+  if (metric === "federal_debt" || metric === "datacenter_spend") return `$${n}`;
   return n;
 }
 

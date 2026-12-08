@@ -18,6 +18,8 @@ export const RECEIPT_COLOR: Record<ReceiptSlug, string> = {
   fear: "#fb7185",
   yield: "#34d399",
   rates: "#38bdf8",
+  datacenter: "#a3e635",
+  anthropic: "#e879f9",
 };
 
 export interface OverlayEntry {
@@ -102,7 +104,7 @@ export function resolvePeakCallouts(
     // Keep clear of the top-left legend / mobile Lines button.
     const inLegend = compact
       ? item.x < 110 && item.y < 42
-      : item.x < 176 && item.y < 168;
+      : item.x < 176 && item.y < 204;
     if (inLegend) continue;
 
     const width = Math.max(48, item.labelWidth);
@@ -121,7 +123,7 @@ export function resolvePeakCallouts(
 
     const labelHitsLegend = compact
       ? labelLeft < 108 && labelTop < 40
-      : labelLeft < 174 && labelTop < 166;
+      : labelLeft < 174 && labelTop < 202;
     if (labelHitsLegend) continue;
 
     const overlapsExisting = placed.some(

@@ -155,6 +155,52 @@ export const METRIC_PAGES: MetricPage[] = [
     unit: "percent",
     source: [{ label: "FRED MORTGAGE30US", url: "https://fred.stlouisfed.org/series/MORTGAGE30US" }],
   },
+  {
+    slug: "datacenter",
+    metric: "datacenter_spend",
+    path: "/datacenter-spending",
+    name: "Data Ctrs",
+    h1: "US Data Center Construction Spending",
+    title: "US Data Center Construction Spending vs. Buffett Indicator",
+    description:
+      "US private data center construction spending (annualized rate) since 2014 alongside the Buffett Indicator.",
+    lines: [
+      "Value of US private data center construction put in place, at a seasonally adjusted annual rate (USD).",
+      "Covers data center buildings and fixed power and cooling infrastructure, excluding servers and racks inside.",
+    ],
+    unit: "USD millions, seasonally adjusted annual rate",
+    source: [
+      {
+        label: "US Census Bureau Construction Spending (C30, privsatime.xlsx)",
+        url: "https://www.census.gov/construction/c30/c30index.html",
+      },
+    ],
+  },
+  {
+    slug: "anthropic",
+    metric: "anthropic_stock",
+    path: "/anthropic-stock",
+    name: "ANT",
+    h1: "Anthropic Stock (ANT)",
+    title: "Anthropic Stock (ANT) vs. Buffett Indicator",
+    description:
+      "Anthropic, PBC (Nasdaq: ANT) daily closing share price since its November 19, 2026 IPO alongside the Buffett Indicator.",
+    lines: [
+      "Daily closing price of Anthropic, PBC Class A common stock (Nasdaq: ANT) in US dollars.",
+      "Anthropic priced its IPO at $83.00 per share on November 18, 2026 and began trading on Nasdaq on November 19, 2026.",
+    ],
+    unit: "USD per share",
+    source: [
+      {
+        label: "Yahoo Finance (ANT)",
+        url: "https://finance.yahoo.com/quote/ANT/",
+      },
+      {
+        label: "Anthropic IPO announcement",
+        url: "https://www.anthropic.com/news/ipo-close",
+      },
+    ],
+  },
 ];
 
 export function pageBySlug(slug: ReceiptSlug): MetricPage {

@@ -17,7 +17,7 @@ function intro(buffett: Reading): string[] {
   return [
     "# Buffetr",
     "",
-    `> Live Buffett Indicator (US stock market cap divided by US GDP) with overlays for Bitcoin, Case-Shiller US home prices, US federal debt, gold, Crypto Fear & Greed, 10Y-2Y Treasury spread, and 30-year mortgage rate. Current reading: ${nowLine(METRIC_PAGES[0], buffett)}.`,
+    `> Live Buffett Indicator (US stock market cap divided by US GDP) with overlays for Bitcoin, Case-Shiller US home prices, US federal debt, gold, Crypto Fear & Greed, 10Y-2Y Treasury spread, 30-year mortgage rate, US data center construction spending, and Anthropic stock (ANT). Current reading: ${nowLine(METRIC_PAGES[0], buffett)}.`,
     "",
     "Bands: <75% CHEAP, 75-100% FINE, 100-140% HOT, >140% COOKED. Updated daily.",
   ];

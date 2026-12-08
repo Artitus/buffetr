@@ -6,7 +6,9 @@ import {
 } from "@/lib/supabase";
 import {
   FRED_SERIES,
+  fetchAnthropicStock,
   fetchCapeHistory,
+  fetchDatacenterSpending,
   fetchFearGreedIndex,
   fetchFredSeries,
   fetchBitcoinHistory,
@@ -52,6 +54,8 @@ const SEEDED: MetricType[] = [
   "cape",
   "bitcoin",
   "fear_greed",
+  "datacenter_spend",
+  "anthropic_stock",
 ];
 
 const FRED_TAILS: Array<[string, MetricType, string]> = [
@@ -371,6 +375,43 @@ export async function GET(request: Request) {
       "btc_gold_ratio",
       btcGoldRatio(bitcoin, gold),
       watermarks.get("btc_gold_ratio") ?? null,
+      results
+    );
+
+    // Whole series every run: Census C30 revises the two prior months each release.
+    const datacenter = byDay(
+      await fetchDatacenterSpending({ timeoutMs: 15_000, noCache: true })
+    ).map((point) => ({
+      ...point,
+      metadata: { source: "census_c30" },
+    }));
+    if (datacenter.length > 0) {
+      const success = await storePoints("datacenter_spend", datacenter);
+      results.datacenter = {
+        success,
+        count: datacenter.length,
+        error: success ? undefined : "Upsert failed",
+      };
+    } else {
+      results.datacenter = {
+        success: false,
+        count: 0,
+        error: "Empty Census C30 read",
+      };
+    }
+
+    const anthropicWatermark = watermarks.get("anthropic_stock") ?? null;
+    const anthropic = byDay(
+      await fetchAnthropicStock({ timeoutMs: 15_000, noCache: true })
+    ).map((point) => ({
+      ...point,
+      metadata: { source: "yahoo_finance" },
+    }));
+    await storeTail(
+      "anthropic",
+      "anthropic_stock",
+      anthropic,
+      anthropicWatermark,
       results
     );
 

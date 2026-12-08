@@ -1,9 +1,11 @@
 import {
   BUFFETT_NOWCAST_SOURCE,
   BUFFETT_QUARTERLY_SOURCE,
+  fetchAnthropicStock,
   fetchBitcoinHistory,
   fetchBuffettSeries,
   fetchBlockchainBitcoin,
+  fetchDatacenterSpending,
   fetchFearGreedIndex,
   fetchFredSeries,
   fetchGoldFutures,
@@ -56,6 +58,8 @@ export function historyIsComplete(metric: MetricType, count: number): boolean {
     case "home_price_index":
     case "federal_debt":
       return count >= 200;
+    case "datacenter_spend":
+      return count >= 100;
     default:
       return count >= 2;
   }
@@ -91,6 +95,10 @@ async function publicLayer(metric: MetricType): Promise<SeriesPoint[]> {
       return fredLayer(FRED_SERIES.YIELD_CURVE_10Y2Y, "1976-01-01");
     case "mortgage_rate":
       return fredLayer(FRED_SERIES.MORTGAGE_30Y, "1971-01-01");
+    case "datacenter_spend":
+      return normalizeSeries(await fetchDatacenterSpending());
+    case "anthropic_stock":
+      return normalizeSeries(await fetchAnthropicStock());
     default:
       return EMPTY;
   }

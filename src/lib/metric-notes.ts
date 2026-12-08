@@ -12,4 +12,8 @@ export const METRIC_NOTES: Record<ReceiptSlug, string> = {
   yield:
     "10-year minus 2-year US Treasury yield spread (pp). Below 0 is inverted.",
   rates: "US 30-year fixed mortgage rate average (Freddie Mac).",
+  datacenter:
+    "US private data center construction spending, seasonally adjusted annual rate (USD, Census Bureau).",
+  anthropic:
+    "Anthropic, PBC closing share price on Nasdaq (ticker ANT, USD). IPO Nov 19, 2026.",
 };
