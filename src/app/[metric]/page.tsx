@@ -149,6 +149,31 @@ export default async function MetricPage({ params }: Props) {
           </p>
         </section>
 
+        {reading.turningPoints && reading.turningPoints.length > 0 ? (
+          <section className="mt-10" aria-labelledby="turning-points">
+            <h2 id="turning-points" className="text-xl font-semibold">
+              Historical turning points
+            </h2>
+            <table className="mt-3 w-full font-mono text-sm">
+              <tbody>
+                {reading.turningPoints.map((pt) => (
+                  <tr key={pt.id} className="border-b border-[var(--wr-border)]">
+                    <td className="py-2 pr-3 whitespace-nowrap text-[var(--wr-muted)]">
+                      {pt.monthLabel}
+                    </td>
+                    <td className="py-2 pr-3 whitespace-nowrap font-semibold tabular-nums">
+                      {pt.formattedValue}
+                    </td>
+                    <td className="py-2 text-xs text-[var(--wr-muted)] sm:text-sm">
+                      {pt.note}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
+
         {isBuffett ? (
           <section className="mt-10" aria-labelledby="bands">
             <h2 id="bands" className="text-xl font-semibold">Bands</h2>

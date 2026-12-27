@@ -1,5 +1,10 @@
 import { unstable_cache } from "next/cache";
 import { computeBuffettPeaks, type BuffettPeaks } from "@/lib/buffett-peaks";
+import {
+  computeUsWagesMarkers,
+  computeWagesToGdpMarkers,
+  type TurningPoint,
+} from "@/lib/historical-markers";
 import { loadFullHistory } from "@/lib/full-history";
 import { loadHistoricalSeed } from "@/lib/seed/load-historical";
 import { normalizeSeries, type SeriesPoint } from "@/lib/series";
@@ -17,6 +22,8 @@ export type Reading = {
   spark: SeriesPoint[];
   /** Dot-com and 2021 historical peak comparison (Buffett Indicator only). */
   peaks?: BuffettPeaks | null;
+  /** Major historical peak/trough turning points (for Wages & Wages/GDP pages). */
+  turningPoints?: TurningPoint[] | null;
 };
 
 const SPARK_POINTS = 240;
@@ -47,7 +54,23 @@ function summarize(metric: MetricType, points: SeriesPoint[]): Reading {
   if (latest && spark.at(-1) !== latest) spark.push(latest);
   const peaks =
     metric === "buffett_indicator" ? computeBuffettPeaks(points) : null;
-  return { metric, latest, yearAgo, high, low, first: points[0] ?? null, spark, peaks };
+  const turningPoints =
+    metric === "wages_to_gdp"
+      ? computeWagesToGdpMarkers(points)
+      : metric === "us_wages"
+        ? computeUsWagesMarkers(points)
+        : null;
+  return {
+    metric,
+    latest,
+    yearAgo,
+    high,
+    low,
+    first: points[0] ?? null,
+    spark,
+    peaks,
+    turningPoints,
+  };
 }
 
 async function seedReading(metric: MetricType): Promise<Reading> {
@@ -83,7 +106,7 @@ export function displayNumber(metric: MetricType, value: number | null | undefin
   const n = stickerNumber(metric, value);
   if (metric === "buffett_indicator") return `${n}%`;
   if (metric === "bitcoin" || metric === "gold" || metric === "anthropic_stock") return `$${n}`;
-  if (metric === "federal_debt" || metric === "datacenter_spend") return `$${n}`;
+  if (metric === "federal_debt" || metric === "datacenter_spend" || metric === "us_wages") return `$${n}`;
   return n;
 }
 

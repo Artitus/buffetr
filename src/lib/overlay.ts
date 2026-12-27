@@ -20,6 +20,8 @@ export const RECEIPT_COLOR: Record<ReceiptSlug, string> = {
   rates: "#38bdf8",
   datacenter: "#a3e635",
   anthropic: "#e879f9",
+  wages: "#60a5fa",
+  "wages-gdp": "#2dd4bf",
 };
 
 export interface OverlayEntry {
@@ -55,27 +57,35 @@ export interface MarkerLayout {
 }
 
 export interface PeakCalloutInput {
-  id: "dotcom" | "peak2021";
+  id: string;
   text: string;
   x: number | null;
   y: number | null;
   labelWidth: number;
+  kind?: "peak" | "trough";
+  color?: string;
+  priority?: number;
+  seriesSlug?: ReceiptSlug;
 }
 
 export interface PeakCalloutLayout {
-  id: "dotcom" | "peak2021";
+  id: string;
   text: string;
   dotX: number;
   dotY: number;
   labelLeft: number;
   labelTop: number;
   width: number;
+  kind: "peak" | "trough";
+  color?: string;
+  seriesSlug?: ReceiptSlug;
 }
 
 /**
- * Compute non-overlapping pixel positions for historical Buffett peak callouts
- * anchored directly to the Buffett curve. Drops a callout instead of letting it
- * collide with the legend, right-edge tags, top event label, or another peak.
+ * Compute non-overlapping pixel positions for historical peak and trough callouts
+ * anchored directly to series curves. Drops lower-priority callouts instead of
+ * letting them collide with the legend, right-edge tags, top event label, bottom
+ * era rail, or another callout.
  */
 export function resolvePeakCallouts(
   inputs: readonly PeakCalloutInput[],
@@ -85,11 +95,24 @@ export function resolvePeakCallouts(
 ): PeakCalloutLayout[] {
   if (plotWidth <= 0 || plotHeight <= 0) return [];
   const labelHeight = 18;
-  const rightSafe = plotWidth - (compact ? 42 : 52);
+  const rightSafe = plotWidth - (compact ? 44 : 56);
   const topSafe = 24;
+  const bottomSafe = Math.max(topSafe + labelHeight + 4, plotHeight - 26);
   const placed: PeakCalloutLayout[] = [];
 
-  for (const item of inputs) {
+  const ordered = inputs
+    .map((item, index) => ({ item, index }))
+    .sort(
+      (a, b) =>
+        (a.item.priority ?? 10) - (b.item.priority ?? 10) || a.index - b.index
+    );
+
+  const hitsLegend = (left: number, top: number, right: number, bottom: number) =>
+    compact
+      ? left < 104 && top < 38 && right > 0 && bottom > 0
+      : left < 186 && top < 236 && right > 0 && bottom > 0;
+
+  for (const { item } of ordered) {
     if (
       item.x == null ||
       item.y == null ||
@@ -98,22 +121,44 @@ export function resolvePeakCallouts(
     ) {
       continue;
     }
-    if (item.x < 12 || item.x > plotWidth - 12) continue;
+    if (item.x < 10 || item.x > (compact ? rightSafe : plotWidth - 12)) continue;
     if (item.y < 10 || item.y > plotHeight - 10) continue;
 
     // Keep clear of the top-left legend / mobile Lines button.
     const inLegend = compact
-      ? item.x < 110 && item.y < 42
-      : item.x < 176 && item.y < 204;
+      ? item.x < 104 && item.y < 38
+      : item.x < 186 && item.y < 236;
     if (inLegend) continue;
 
-    const width = Math.max(48, item.labelWidth);
-    let labelTop = item.y - labelHeight - 8;
+    const kind = item.kind ?? "peak";
+    const width = Math.max(46, item.labelWidth);
     let labelLeft = item.x - width / 2;
+    let labelTop =
+      kind === "trough" ? item.y + 8 : item.y - labelHeight - 8;
 
-    if (labelTop < topSafe) {
-      labelTop = Math.max(topSafe, Math.min(plotHeight - labelHeight - 6, item.y - labelHeight / 2));
-      labelLeft = item.x - width - 9;
+    // Flip vertically when outside safe vertical rails.
+    if (kind === "peak" && labelTop < topSafe) {
+      const below = item.y + 8;
+      if (below + labelHeight <= bottomSafe) {
+        labelTop = below;
+      } else {
+        labelTop = Math.max(
+          topSafe,
+          Math.min(bottomSafe - labelHeight, item.y - labelHeight / 2)
+        );
+        labelLeft = item.x - width - 9;
+      }
+    } else if (kind === "trough" && labelTop + labelHeight > bottomSafe) {
+      const above = item.y - labelHeight - 8;
+      if (above >= topSafe) {
+        labelTop = above;
+      } else {
+        labelTop = Math.max(
+          topSafe,
+          Math.min(bottomSafe - labelHeight, item.y - labelHeight / 2)
+        );
+        labelLeft = item.x - width - 9;
+      }
     }
 
     if (labelLeft + width > rightSafe) {
@@ -121,10 +166,18 @@ export function resolvePeakCallouts(
     }
     labelLeft = Math.max(8, Math.min(rightSafe - width, labelLeft));
 
-    const labelHitsLegend = compact
-      ? labelLeft < 108 && labelTop < 40
-      : labelLeft < 174 && labelTop < 202;
-    if (labelHitsLegend) continue;
+    // If centered pill clips the top-left legend, try placing it to the right of the dot.
+    if (hitsLegend(labelLeft, labelTop, labelLeft + width, labelTop + labelHeight)) {
+      const shiftedRight = Math.min(rightSafe - width, Math.round(item.x + 9));
+      if (
+        shiftedRight > item.x &&
+        !hitsLegend(shiftedRight, labelTop, shiftedRight + width, labelTop + labelHeight)
+      ) {
+        labelLeft = shiftedRight;
+      } else {
+        continue;
+      }
+    }
 
     const overlapsExisting = placed.some(
       (prev) =>
@@ -143,6 +196,9 @@ export function resolvePeakCallouts(
       labelLeft: Math.round(labelLeft),
       labelTop: Math.round(labelTop),
       width,
+      kind,
+      color: item.color,
+      seriesSlug: item.seriesSlug,
     });
   }
 
@@ -676,11 +732,13 @@ export function selectionDelta(
 
   if (startVal != null && endVal != null) {
     const diff = endVal - startVal;
-    if (target.slug === "yield") {
-      const rounded = Math.abs(diff) < 0.005 ? 0 : diff;
+    if (target.slug === "yield" || target.slug === "wages-gdp") {
+      const decimals = target.slug === "wages-gdp" ? 1 : 2;
+      const epsilon = target.slug === "wages-gdp" ? 0.05 : 0.005;
+      const rounded = Math.abs(diff) < epsilon ? 0 : diff;
       direction = rounded === 0 ? "flat" : rounded > 0 ? "up" : "down";
       const sign = rounded > 0 ? "+" : rounded < 0 ? "-" : "";
-      changeLabel = `${sign}${Math.abs(rounded).toFixed(2)}pp`;
+      changeLabel = `${sign}${Math.abs(rounded).toFixed(decimals)}pp`;
     } else if (startVal > 0) {
       const pct = (diff / startVal) * 100;
       const rounded = Math.abs(pct) < 0.05 ? 0 : pct;

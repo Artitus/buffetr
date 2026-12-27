@@ -10,6 +10,8 @@ import {
   fetchFredSeries,
   fetchGoldFutures,
   fetchPaxGoldHistory,
+  fetchUsWagesSeries,
+  fetchWagesToGdpSeries,
   FRED_SERIES,
 } from "@/lib/data-sources";
 import { loadHistoricalSeed } from "@/lib/seed/load-historical";
@@ -60,6 +62,9 @@ export function historyIsComplete(metric: MetricType, count: number): boolean {
       return count >= 200;
     case "datacenter_spend":
       return count >= 100;
+    case "us_wages":
+    case "wages_to_gdp":
+      return count >= 300;
     default:
       return count >= 2;
   }
@@ -99,6 +104,10 @@ async function publicLayer(metric: MetricType): Promise<SeriesPoint[]> {
       return normalizeSeries(await fetchDatacenterSpending());
     case "anthropic_stock":
       return normalizeSeries(await fetchAnthropicStock());
+    case "us_wages":
+      return normalizeSeries(await fetchUsWagesSeries("1929-01-01"));
+    case "wages_to_gdp":
+      return normalizeSeries(await fetchWagesToGdpSeries("1929-01-01"));
     default:
       return EMPTY;
   }

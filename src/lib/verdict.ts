@@ -13,7 +13,9 @@ export type ReceiptSlug =
   | "yield"
   | "rates"
   | "datacenter"
-  | "anthropic";
+  | "anthropic"
+  | "wages"
+  | "wages-gdp";
 
 export type RangeWord = "1Y" | "5Y" | "ALL";
 
@@ -34,6 +36,8 @@ export const RECEIPTS: ReadonlyArray<{
   { slug: "rates", name: "Mortgage", metric: "mortgage_rate" },
   { slug: "datacenter", name: "Data Ctrs", metric: "datacenter_spend" },
   { slug: "anthropic", name: "ANT", metric: "anthropic_stock" },
+  { slug: "wages", name: "Wages", metric: "us_wages" },
+  { slug: "wages-gdp", name: "Wages/GDP", metric: "wages_to_gdp" },
 ];
 
 const SLUGS = new Set<string>(RECEIPTS.map((r) => r.slug));
@@ -133,6 +137,13 @@ export function stickerNumber(metric: MetricType, value: number): string {
     }
     case "anthropic_stock":
       return value.toFixed(2);
+    case "us_wages": {
+      if (value >= 1_000) return `${(value / 1_000).toFixed(2)}T`;
+      if (value >= 100) return `${Math.round(value)}B`;
+      return `${value.toFixed(1)}B`;
+    }
+    case "wages_to_gdp":
+      return `${value.toFixed(1)}%`;
     case "yield_curve":
     case "mortgage_rate":
       return `${value.toFixed(2)}%`;

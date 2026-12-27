@@ -29,6 +29,9 @@ interface FredSeriesResponse {
 
 export const FRED_SERIES = {
   GDP: "GDP",
+  GDP_ANNUAL: "GDPA",
+  WAGES_ANNUAL: "A034RC1A027NBEA",
+  WAGES_QUARTERLY: "WASCUR",
   SP500: "SP500",
   VIX: "VIXCLS",
   MORTGAGE_30Y: "MORTGAGE30US",

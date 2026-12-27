@@ -24,6 +24,8 @@ import {
   fetchMetalsPrices,
   fetchDatacenterSpending,
   fetchAnthropicStock,
+  fetchUsWagesSeries,
+  fetchWagesToGdpSeries,
 } from "@/lib/data-sources";
 import { loadHistoricalSeed } from "@/lib/seed/load-historical";
 
@@ -204,6 +206,10 @@ async function livePoints(
       return withTimeout(fetchDatacenterSpending(), 8000);
     case "anthropic_stock":
       return withTimeout(fetchAnthropicStock(), 8000);
+    case "us_wages":
+      return withTimeout(fetchUsWagesSeries("1929-01-01"), 8000);
+    case "wages_to_gdp":
+      return withTimeout(fetchWagesToGdpSeries("1929-01-01"), 8000);
     default:
       return null;
   }

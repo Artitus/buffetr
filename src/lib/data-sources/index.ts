@@ -14,3 +14,4 @@ export * from "./news";
 export * from "./long-history";
 export * from "./datacenter";
 export * from "./anthropic";
+export * from "./wages";
