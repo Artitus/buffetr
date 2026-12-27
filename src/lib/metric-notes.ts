@@ -16,4 +16,8 @@ export const METRIC_NOTES: Record<ReceiptSlug, string> = {
     "US private data center construction spending, seasonally adjusted annual rate (USD, Census Bureau).",
   anthropic:
     "Anthropic, PBC closing share price on Nasdaq (ticker ANT, USD). IPO Nov 19, 2026.",
+  wages:
+    "Total US worker wages & salaries (nominal USD, BEA NIPA: FRED A034RC1A027NBEA annual 1929–1946 + WASCUR quarterly SAAR 1947–present).",
+  "wages-gdp":
+    "Total US worker wages divided by nominal US GDP (%). Matched BEA NIPA pairs: A034RC1A027NBEA / GDPA (1929–1946) and WASCUR / GDP (1947–present).",
 };

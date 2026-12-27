@@ -747,8 +747,8 @@ export function Board({
         </div>
       </section>
 
-      <section className="grid shrink-0 grid-cols-4 gap-px border-t border-[var(--wr-border)] bg-[var(--wr-border)] sm:grid-cols-5 lg:grid-cols-10 short:grid-cols-10">
-        {RECEIPTS.map((receipt, index) => {
+      <section className="grid shrink-0 grid-cols-4 gap-px border-t border-[var(--wr-border)] bg-[var(--wr-border)] sm:grid-cols-6 xl:grid-cols-12 short:grid-cols-6">
+        {RECEIPTS.map((receipt) => {
           const points = series[receipt.metric] ?? EMPTY_SERIES;
           const value = points.at(-1)?.value ?? null;
           const number = value == null ? "—" : stickerNumber(receipt.metric, value);
@@ -760,7 +760,6 @@ export function Board({
           const isHidden = hiddenSlugs.has(receipt.slug);
           const isFocused = !isHidden && focusedSlug === receipt.slug;
           const accent = colorBySlug.get(receipt.slug);
-          const mobileSpan = index >= 8 ? "col-span-2 sm:col-span-1 short:col-span-1" : "";
           return (
             <div
               key={receipt.slug}
@@ -778,7 +777,7 @@ export function Board({
               onMouseLeave={() => {
                 setHoveredSlug((cur) => (cur === receipt.slug ? null : cur));
               }}
-              className={`relative flex min-h-[48px] min-w-0 flex-col items-start justify-center px-2 py-1.5 text-left font-mono tabular-nums transition-colors duration-100 sm:min-h-0 sm:px-3 sm:py-2.5 lg:px-2.5 xl:px-3.5 short:min-h-0 short:px-1.5 short:py-1 ${mobileSpan} ${
+              className={`relative flex min-h-[48px] min-w-0 flex-col items-start justify-center px-2 py-1.5 text-left font-mono tabular-nums transition-colors duration-100 sm:min-h-0 sm:px-3 sm:py-2.5 lg:px-2.5 xl:px-2.5 short:min-h-0 short:px-1.5 short:py-1 ${
                 isFocused
                   ? "bg-white/[0.14] text-[var(--wr-fg)]"
                   : selected
@@ -800,7 +799,7 @@ export function Board({
                       : "hover:text-[var(--wr-muted)]"
                 }`}
               >
-                <span className="flex w-full items-center gap-1 pr-4 text-[9.5px] uppercase tracking-[0.06em] sm:gap-1.5 sm:pr-5 sm:text-[10px] sm:tracking-[0.12em] lg:tracking-[0.08em] xl:tracking-[0.12em] short:pr-4 short:text-[8.5px] short:tracking-[0.04em]">
+                <span className="flex w-full items-center gap-1 pr-3.5 text-[9px] uppercase tracking-[0.02em] sm:gap-1.5 sm:pr-5 sm:text-[10px] sm:tracking-[0.12em] lg:tracking-[0.08em] xl:tracking-[0.08em] short:pr-4 short:text-[8.5px] short:tracking-[0.04em]">
                   {accent ? (
                     <span
                       aria-hidden

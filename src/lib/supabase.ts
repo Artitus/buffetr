@@ -62,6 +62,8 @@ export const METRIC_TYPES = [
   "credit_spread",
   "datacenter_spend",
   "anthropic_stock",
+  "us_wages",
+  "wages_to_gdp",
 ] as const;
 
 export type MetricType = (typeof METRIC_TYPES)[number];

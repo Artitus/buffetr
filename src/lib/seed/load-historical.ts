@@ -25,6 +25,8 @@ const LOADERS: Partial<
   fear_greed: () => import("./historical/fear_greed.json"),
   datacenter_spend: () => import("./historical/datacenter_spend.json"),
   anthropic_stock: () => import("./historical/anthropic_stock.json"),
+  us_wages: () => import("./historical/us_wages.json"),
+  wages_to_gdp: () => import("./historical/wages_to_gdp.json"),
 };
 
 export async function loadHistoricalSeed(

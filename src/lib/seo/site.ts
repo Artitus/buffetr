@@ -201,6 +201,64 @@ export const METRIC_PAGES: MetricPage[] = [
       },
     ],
   },
+  {
+    slug: "wages",
+    metric: "us_wages",
+    path: "/us-wages",
+    name: "Wages",
+    h1: "Total US Worker Wages",
+    title: "Total US Worker Wages vs. Buffett Indicator",
+    description:
+      "Total nominal US worker wages and salaries (BEA NIPA) since 1929 alongside the Buffett Indicator.",
+    lines: [
+      "Total nominal US wages and salaries paid to workers, backfilled to 1929 using official BEA NIPA series on FRED.",
+      "Uses A034RC1A027NBEA (annual, billions of nominal USD) for 1929–1946 spliced with WASCUR (quarterly, billions of nominal USD, seasonally adjusted annual rate) from 1947 to present.",
+    ],
+    unit: "USD billions (annual 1929–1946; quarterly SAAR 1947–present)",
+    source: [
+      {
+        label: "BEA NIPA Wages & Salaries, Quarterly SAAR (FRED WASCUR)",
+        url: "https://fred.stlouisfed.org/series/WASCUR",
+      },
+      {
+        label: "BEA NIPA Wages & Salaries, Annual 1929–1946 (FRED A034RC1A027NBEA)",
+        url: "https://fred.stlouisfed.org/series/A034RC1A027NBEA",
+      },
+    ],
+  },
+  {
+    slug: "wages-gdp",
+    metric: "wages_to_gdp",
+    path: "/wages-to-gdp",
+    name: "Wages/GDP",
+    h1: "US Wages to GDP",
+    title: "US Wages to GDP (%) vs. Buffett Indicator",
+    description:
+      "Total US worker wages as a percentage of nominal US GDP since 1929, from Great Depression and WWII peaks to today.",
+    lines: [
+      "Total nominal US worker wages and salaries divided by nominal US GDP, expressed as a percentage.",
+      "Numerator and denominator match strictly in nominal USD billions and frequency: A034RC1A027NBEA ÷ GDPA (annual, 1929–1946) spliced with WASCUR ÷ GDP (quarterly SAAR, 1947–present).",
+    ],
+    unit: "percent of nominal GDP",
+    source: [
+      {
+        label: "BEA NIPA Wages & Salaries, Quarterly SAAR (FRED WASCUR)",
+        url: "https://fred.stlouisfed.org/series/WASCUR",
+      },
+      {
+        label: "US Nominal GDP, Quarterly SAAR (FRED GDP)",
+        url: "https://fred.stlouisfed.org/series/GDP",
+      },
+      {
+        label: "BEA NIPA Wages & Salaries, Annual (FRED A034RC1A027NBEA)",
+        url: "https://fred.stlouisfed.org/series/A034RC1A027NBEA",
+      },
+      {
+        label: "US Nominal GDP, Annual (FRED GDPA)",
+        url: "https://fred.stlouisfed.org/series/GDPA",
+      },
+    ],
+  },
 ];
 
 export function pageBySlug(slug: ReceiptSlug): MetricPage {

@@ -49,6 +49,8 @@ export const MOVE_THRESHOLDS: Record<ReceiptSlug, Threshold> = {
   rates: { unit: "pp", day: 0.15, week: 0.3 },
   datacenter: { unit: "pct", day: 5, week: 10 },
   anthropic: { unit: "pct", day: 8, week: 15 },
+  wages: { unit: "pct", day: 2, week: 4 },
+  "wages-gdp": { unit: "pp", day: 0.75, week: 1.5 },
 };
 
 const DAY_GAP = 4;

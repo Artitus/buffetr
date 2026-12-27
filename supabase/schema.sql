@@ -55,6 +55,8 @@ CREATE POLICY "metrics_public_read" ON metrics
 -- credit_spread      — Baa–10Y credit spread (pp)
 -- datacenter_spend   — US private data center construction spending ($M, SAAR)
 -- anthropic_stock    — Anthropic, PBC Nasdaq: ANT closing price (USD)
+-- us_wages           — Total US worker wages & salaries ($B, BEA NIPA A034RC1A027NBEA + WASCUR)
+-- wages_to_gdp       — Total US worker wages / nominal GDP (%, matched annual/quarterly BEA NIPA)
 
 -- Big moves detected by the daily cron. Feeds /api/alerts/rss and, when enabled, X.
 -- id = '<slug>:<kind>:<YYYY-MM-DD>' so re-detection never duplicates.

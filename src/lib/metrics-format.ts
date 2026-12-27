@@ -14,10 +14,15 @@ export function buffettStatus(value: number): {
 export function formatMetricValue(type: MetricType, value: number): string {
   switch (type) {
     case "buffett_indicator":
+    case "wages_to_gdp":
     case "mortgage_rate":
     case "yield_curve":
     case "credit_spread":
       return `${value.toFixed(2)}%`;
+    case "us_wages":
+      return value >= 1_000
+        ? `${(value / 1_000).toFixed(2)}T`
+        : `${value.toFixed(1)}B`;
     case "cpi":
       return value.toFixed(1);
     case "m2_real":

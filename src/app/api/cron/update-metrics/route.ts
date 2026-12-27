@@ -15,6 +15,7 @@ import {
   fetchBuffettSeries,
   fetchMetalsPrices,
   fetchPaxGoldHistory,
+  fetchWagesAndRatio,
   mapWithConcurrency,
   type FredFetchOptions,
 } from "@/lib/data-sources";
@@ -56,6 +57,8 @@ const SEEDED: MetricType[] = [
   "fear_greed",
   "datacenter_spend",
   "anthropic_stock",
+  "us_wages",
+  "wages_to_gdp",
 ];
 
 const FRED_TAILS: Array<[string, MetricType, string]> = [
@@ -414,6 +417,40 @@ export async function GET(request: Request) {
       anthropicWatermark,
       results
     );
+
+    // Whole series every run: BEA NIPA revises historical quarters/years on benchmark updates.
+    const { usWages, wagesToGdp } = await fetchWagesAndRatio("1929-01-01", {
+      ...CRON_FRED_OPTIONS,
+      concurrency: CRON_FRED_CONCURRENCY,
+    });
+    if (usWages.length > 0) {
+      const success = await storePoints("us_wages", usWages);
+      results.usWages = {
+        success,
+        count: usWages.length,
+        error: success ? undefined : "Upsert failed",
+      };
+    } else {
+      results.usWages = {
+        success: false,
+        count: 0,
+        error: "Empty FRED wages read",
+      };
+    }
+    if (wagesToGdp.length > 0) {
+      const success = await storePoints("wages_to_gdp", wagesToGdp);
+      results.wagesToGdp = {
+        success,
+        count: wagesToGdp.length,
+        error: success ? undefined : "Upsert failed",
+      };
+    } else {
+      results.wagesToGdp = {
+        success: false,
+        count: 0,
+        error: "Empty FRED wages/GDP read",
+      };
+    }
 
     const anySuccess = Object.values(results).some((result) => result.success);
     const alerts = await recordMoves();

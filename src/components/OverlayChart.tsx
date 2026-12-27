@@ -31,10 +31,20 @@ import {
   type HoverReading,
   type OverlayEntry,
   type OverlaySpan,
+  type PeakCalloutInput,
   type PeakCalloutLayout,
   type SelectionDelta,
 } from "@/lib/overlay";
-import { computeBuffettPeaks, type HistoricalPeak } from "@/lib/buffett-peaks";
+import {
+  HISTORICAL_ERAS,
+  computeBuffettTurningPoints,
+  computeUsWagesMarkers,
+  computeWagesToGdpMarkers,
+  resolveEraBands,
+  type EraBandInput,
+  type EraBandLayout,
+  type TurningPoint,
+} from "@/lib/historical-markers";
 import type { RangeWord, ReceiptSlug } from "@/lib/verdict";
 
 interface EdgeTag {
@@ -189,6 +199,10 @@ export function OverlayChart({
   const [tip, setTip] = useState<Tip | null>(null);
   const [tags, setTags] = useState<EdgeTag[]>([]);
   const [peakCallouts, setPeakCallouts] = useState<PeakCalloutLayout[]>([]);
+  const [eraBands, setEraBands] = useState<{ plotHeight: number; items: EraBandLayout[] }>({
+    plotHeight: 0,
+    items: [],
+  });
   const [selection, setSelection] = useState<SelectionOverlay | null>(null);
   const [panning, setPanning] = useState(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
@@ -386,12 +400,26 @@ export function OverlayChart({
         linesRef.current,
         seriesRef.current,
         hiddenRef.current,
+        focusRef.current,
         width,
         plotHeight,
         chartDay(visible?.from),
         chartDay(visible?.to)
       );
       setPeakCallouts((prev) => (samePeakCallouts(prev, nextPeaks) ? prev : nextPeaks));
+
+      const nextEras = computeEraBands(
+        chart,
+        width,
+        plotHeight,
+        chartDay(visible?.from),
+        chartDay(visible?.to)
+      );
+      setEraBands((prev) =>
+        prev.plotHeight === plotHeight && sameEraBands(prev.items, nextEras)
+          ? prev
+          : { plotHeight, items: nextEras }
+      );
     };
 
     placeTagsRef.current = () => {
@@ -1249,17 +1277,7 @@ export function OverlayChart({
         }),
       });
       try {
-        const frameDays = new Set<string>([span.from, span.to]);
-        if (span.from <= BUFFETT_DEATH_DATE && BUFFETT_DEATH_DATE <= span.to) {
-          frameDays.add(BUFFETT_DEATH_DATE);
-        }
-        const sortedDays = [...frameDays].sort();
-        frame.setData(
-          sortedDays.map((day, idx) => ({
-            time: day as Time,
-            value: sortedDays.length === 1 ? 50 : (idx / (sortedDays.length - 1)) * 100,
-          }))
-        );
+        frame.setData(buildCalendarTimeline(span.from, span.to));
       } catch (error) {
         console.error(error);
       }
@@ -1395,6 +1413,32 @@ export function OverlayChart({
         role="img"
         aria-label={label ? `Overlaid ${label}` : "Overlay"}
       />
+      {eraBands.items.length > 0 && eraBands.plotHeight > 0 ? (
+        <div
+          aria-hidden
+          data-era-bands=""
+          style={{ height: eraBands.plotHeight }}
+          className="pointer-events-none absolute inset-x-0 top-0 z-[2] overflow-hidden"
+        >
+          {eraBands.items.map((band) => (
+            <div key={band.id} data-era-band={band.id}>
+              <div
+                style={{ left: band.left, width: band.width, height: eraBands.plotHeight }}
+                className="absolute top-0 border-x border-dashed border-[#94a3b8]/18 bg-[#94a3b8]/[0.055]"
+              />
+              {band.label ? (
+                <span
+                  data-era-label={band.id}
+                  style={{ left: band.labelLeft, top: Math.max(4, eraBands.plotHeight - 20) }}
+                  className="absolute whitespace-nowrap rounded-sm border border-[var(--wr-border)]/90 bg-[var(--wr-bg)]/88 px-1 py-0.5 font-mono text-[9px] leading-none text-[var(--wr-muted)] backdrop-blur-[2px] sm:text-[9.5px]"
+                >
+                  {band.label}
+                </span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div
         ref={markerLineRef}
         aria-hidden
@@ -1416,24 +1460,42 @@ export function OverlayChart({
         <div
           aria-hidden
           data-peak-callouts=""
-          className={`pointer-events-none absolute inset-0 z-[7] transition-opacity duration-150 ${
-            hoverFocused && focus !== "buffett" ? "opacity-45" : "opacity-100"
-          }`}
+          className="pointer-events-none absolute inset-0 z-[7]"
         >
-          {peakCallouts.map((peak) => (
-            <div key={peak.id} data-chart-peak={peak.id}>
-              <span
-                style={{ left: peak.dotX, top: peak.dotY }}
-                className="absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[#f1f5f9] bg-[#070b10] shadow-[0_0_8px_rgba(241,245,249,0.55)]"
-              />
-              <span
-                style={{ left: peak.labelLeft, top: peak.labelTop }}
-                className="absolute whitespace-nowrap rounded-sm border border-[var(--wr-border-bright)] bg-[#070b10]/92 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold leading-none tabular-nums text-[var(--wr-fg)] shadow-md backdrop-blur-[3px] sm:text-[10px]"
+          {peakCallouts.map((peak) => {
+            const dimmed =
+              hoverFocused && peak.seriesSlug != null && focus !== peak.seriesSlug;
+            const ringColor = peak.color ?? "#f1f5f9";
+            return (
+              <div
+                key={peak.id}
+                data-chart-peak={peak.id}
+                data-peak-kind={peak.kind}
+                className={`transition-opacity duration-150 ${
+                  dimmed ? "opacity-35" : "opacity-100"
+                }`}
               >
-                {peak.text}
-              </span>
-            </div>
-          ))}
+                <span
+                  style={{
+                    left: peak.dotX,
+                    top: peak.dotY,
+                    borderColor: ringColor,
+                  }}
+                  className="absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] bg-[#070b10] shadow-[0_0_8px_rgba(241,245,249,0.45)]"
+                />
+                <span
+                  style={{
+                    left: peak.labelLeft,
+                    top: peak.labelTop,
+                    borderColor: peak.color ? withAlpha(peak.color, 0.5) : undefined,
+                  }}
+                  className="absolute whitespace-nowrap rounded-sm border border-[var(--wr-border-bright)] bg-[#070b10]/92 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold leading-none tabular-nums text-[var(--wr-fg)] shadow-md backdrop-blur-[3px] sm:text-[10px]"
+                >
+                  {peak.text}
+                </span>
+              </div>
+            );
+          })}
         </div>
       ) : null}
       {selection ? (
@@ -1495,7 +1557,7 @@ export function OverlayChart({
           <div
             ref={hintRef}
             data-chart-hint=""
-            className="pointer-events-auto absolute bottom-8 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded border border-[var(--wr-border-bright)]/70 bg-[var(--wr-bg)]/85 px-2.5 py-1 font-mono text-[11px] text-[var(--wr-muted)] backdrop-blur-[3px] sm:inline-flex"
+            className="pointer-events-auto absolute bottom-12 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded border border-[var(--wr-border-bright)]/70 bg-[var(--wr-bg)]/85 px-2.5 py-1 font-mono text-[11px] text-[var(--wr-muted)] backdrop-blur-[3px] sm:inline-flex"
           >
             <span>Drag to zoom · Shift/Space + drag to pan · Click a line to hide</span>
             <button
@@ -1510,7 +1572,7 @@ export function OverlayChart({
           <div
             ref={mobileHintRef}
             data-chart-mobile-hint=""
-            className="pointer-events-auto absolute bottom-7 left-1/2 z-10 inline-flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded border border-[var(--wr-border-bright)]/70 bg-[var(--wr-bg)]/85 px-2 py-0.5 font-mono text-[10px] text-[var(--wr-muted)] backdrop-blur-[3px] sm:hidden short:hidden"
+            className="pointer-events-auto absolute bottom-12 left-1/2 z-10 inline-flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded border border-[var(--wr-border-bright)]/70 bg-[var(--wr-bg)]/85 px-2 py-0.5 font-mono text-[10px] text-[var(--wr-muted)] backdrop-blur-[3px] sm:hidden short:hidden"
           >
             <span className="truncate">Pinch zoom · Drag pan · Hold select</span>
             <button
@@ -1674,7 +1736,9 @@ function samePeakCallouts(a: PeakCalloutLayout[], b: PeakCalloutLayout[]): boole
       a[i].dotX !== b[i].dotX ||
       a[i].dotY !== b[i].dotY ||
       a[i].labelLeft !== b[i].labelLeft ||
-      a[i].labelTop !== b[i].labelTop
+      a[i].labelTop !== b[i].labelTop ||
+      a[i].kind !== b[i].kind ||
+      a[i].color !== b[i].color
     ) {
       return false;
     }
@@ -1682,54 +1746,230 @@ function samePeakCallouts(a: PeakCalloutLayout[], b: PeakCalloutLayout[]): boole
   return true;
 }
 
+function sameEraBands(a: EraBandLayout[], b: EraBandLayout[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].left !== b[i].left ||
+      a[i].width !== b[i].width ||
+      a[i].label !== b[i].label ||
+      a[i].labelLeft !== b[i].labelLeft
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+let cachedTimelineKey = "";
+let cachedTimelineData: Array<{ time: Time; value?: number }> = [];
+
+/**
+ * Uniform daily calendar timeline for the invisible frame series so mixed
+ * annual (1929–1946), quarterly (1947+), and daily (1976+) series render on a
+ * true linear calendar axis and every historical date resolves natively.
+ */
+function buildCalendarTimeline(
+  from: string,
+  to: string
+): Array<{ time: Time; value?: number }> {
+  const key = `${from}:${to}`;
+  if (cachedTimelineKey === key) return cachedTimelineData;
+
+  const startMs = Date.parse(`${from}T00:00:00Z`);
+  const endMs = Date.parse(`${to}T00:00:00Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+    return [{ time: from as Time, value: 50 }];
+  }
+
+  const out: Array<{ time: Time; value?: number }> = [];
+  const cursor = new Date(startMs);
+  while (cursor.getTime() <= endMs) {
+    const y = cursor.getUTCFullYear();
+    const m = String(cursor.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(cursor.getUTCDate()).padStart(2, "0");
+    const day = `${y}-${m}-${d}`;
+    if (day === from || day === to || day === BUFFETT_DEATH_DATE) {
+      out.push({ time: day as Time, value: 50 });
+    } else {
+      out.push({ time: day as Time });
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  cachedTimelineKey = key;
+  cachedTimelineData = out;
+  return out;
+}
+
+function computeEraBands(
+  chart: IChartApi,
+  width: number,
+  plotHeight: number,
+  visibleFrom: string | null,
+  visibleTo: string | null
+): EraBandLayout[] {
+  if (width <= 0 || plotHeight < 80) return [];
+  const compact = width < 640;
+  const inputs: EraBandInput[] = [];
+
+  for (const era of HISTORICAL_ERAS) {
+    if (visibleFrom && era.to < visibleFrom) continue;
+    if (visibleTo && era.from > visibleTo) continue;
+
+    const clampedFrom = visibleFrom && era.from < visibleFrom ? visibleFrom : era.from;
+    const clampedTo = visibleTo && era.to > visibleTo ? visibleTo : era.to;
+    const leftX = resolveDateX(chart, clampedFrom, width);
+    const rightX = resolveDateX(chart, clampedTo, width);
+    if (leftX == null || rightX == null) continue;
+
+    inputs.push({
+      id: era.id,
+      label: era.label,
+      shortLabel: era.shortLabel,
+      leftX,
+      rightX,
+      priority: era.priority,
+    });
+  }
+
+  return resolveEraBands(inputs, width, compact);
+}
+
+function turningPointInputs(
+  chart: IChartApi,
+  line: OverlayEntry,
+  seriesApi: ISeriesApi<"Line">,
+  points: readonly TurningPoint[],
+  width: number,
+  compact: boolean,
+  visibleFrom: string | null,
+  visibleTo: string | null,
+  priorityBoost = 0
+): PeakCalloutInput[] {
+  const out: PeakCalloutInput[] = [];
+  for (const pt of points) {
+    if (visibleFrom && pt.date < visibleFrom) continue;
+    if (visibleTo && pt.date > visibleTo) continue;
+    const x = resolveDateX(chart, pt.date, width);
+    const drawValue = interpolatedValueOn(line.points, line.held, pt.date);
+    const y = drawValue == null ? null : seriesApi.priceToCoordinate(drawValue);
+    const text = compact
+      ? `${pt.shortLabel} ${pt.formattedValue}`
+      : `${pt.label} ${pt.formattedValue}`;
+    const labelWidth = Math.round(text.length * (compact ? 6.0 : 6.4) + 14);
+    out.push({
+      id: pt.id,
+      text,
+      x,
+      y,
+      labelWidth,
+      kind: pt.kind,
+      color: line.slug === "buffett" ? undefined : line.color,
+      priority: pt.priority + priorityBoost,
+      seriesSlug: line.slug,
+    });
+  }
+  return out;
+}
+
 function computePeakCallouts(
   chart: IChartApi,
   lines: OverlayEntry[],
   drawn: DrawnLine[],
   hidden: ReadonlySet<ReceiptSlug>,
+  focus: ReceiptSlug | null,
   width: number,
   plotHeight: number,
   visibleFrom: string | null,
   visibleTo: string | null
 ): PeakCalloutLayout[] {
-  if (width <= 0 || plotHeight < 80 || hidden.has("buffett")) return [];
-  const buffettIndex = lines.findIndex((line) => line.slug === "buffett");
-  if (buffettIndex < 0) return [];
-  const buffettLine = lines[buffettIndex];
-  const buffettSeries = drawn[buffettIndex];
-  const seriesApi = buffettSeries?.solid ?? buffettSeries?.held;
-  if (!seriesApi) return [];
-
-  const computed = computeBuffettPeaks(buffettLine.actual);
-  const candidates: HistoricalPeak[] = [];
-  if (computed.dotCom) candidates.push(computed.dotCom);
-  if (computed.peak2021) candidates.push(computed.peak2021);
-  if (candidates.length === 0) return [];
-
+  if (width <= 0 || plotHeight < 80) return [];
   const compact = width < 640;
-  const inputs = candidates
-    .filter((peak) => {
-      if (visibleFrom && peak.date < visibleFrom) return false;
-      if (visibleTo && peak.date > visibleTo) return false;
-      return true;
-    })
-    .map((peak) => {
-      const x = resolveDateX(chart, peak.date, width);
-      const drawValue = interpolatedValueOn(buffettLine.points, buffettLine.held, peak.date);
-      const y = drawValue == null ? null : seriesApi.priceToCoordinate(drawValue);
-      const text = compact
-        ? `${peak.shortLabel} ${peak.rounded}%`
-        : `${peak.label} ${peak.rounded}%`;
-      // Rough monospace pill width (charWidth ~6.2px + 12px horizontal padding)
-      const labelWidth = Math.round(text.length * (compact ? 6.0 : 6.4) + 14);
-      return {
-        id: peak.id,
-        text,
-        x,
-        y,
-        labelWidth,
-      };
-    });
+
+  const findLine = (slug: ReceiptSlug) => {
+    if (hidden.has(slug)) return null;
+    const index = lines.findIndex((line) => line.slug === slug);
+    if (index < 0) return null;
+    const api = drawn[index]?.solid ?? drawn[index]?.held;
+    if (!api) return null;
+    return { line: lines[index], api };
+  };
+
+  const buffett = findLine("buffett");
+  const wagesGdp = findLine("wages-gdp");
+  const wages = findLine("wages");
+
+  const inputs: PeakCalloutInput[] = [];
+
+  if (focus === "wages-gdp" && wagesGdp) {
+    inputs.push(
+      ...turningPointInputs(
+        chart,
+        wagesGdp.line,
+        wagesGdp.api,
+        computeWagesToGdpMarkers(wagesGdp.line.actual),
+        width,
+        compact,
+        visibleFrom,
+        visibleTo,
+        0
+      )
+    );
+  } else if (focus === "wages" && wages) {
+    inputs.push(
+      ...turningPointInputs(
+        chart,
+        wages.line,
+        wages.api,
+        computeUsWagesMarkers(wages.line.actual),
+        width,
+        compact,
+        visibleFrom,
+        visibleTo,
+        0
+      )
+    );
+  } else {
+    if (buffett) {
+      inputs.push(
+        ...turningPointInputs(
+          chart,
+          buffett.line,
+          buffett.api,
+          computeBuffettTurningPoints(buffett.line.actual),
+          width,
+          compact,
+          visibleFrom,
+          visibleTo,
+          0
+        )
+      );
+    }
+    if (wagesGdp) {
+      // Showcase pre-1970 & major macro turning points on Wages/GDP alongside Buffett
+      const macroMarkers = computeWagesToGdpMarkers(wagesGdp.line.actual).filter(
+        (pt) =>
+          pt.id === "wg-depression" ||
+          pt.id === "wg-wwii" ||
+          pt.id === "wg-1970" ||
+          pt.id === "wg-record-low"
+      );
+      inputs.push(
+        ...turningPointInputs(
+          chart,
+          wagesGdp.line,
+          wagesGdp.api,
+          macroMarkers,
+          width,
+          compact,
+          visibleFrom,
+          visibleTo,
+          buffett ? 3 : 0
+        )
+      );
+    }
+  }
 
   return resolvePeakCallouts(inputs, width, plotHeight, compact);
 }
